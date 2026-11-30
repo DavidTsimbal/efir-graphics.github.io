@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <title>ЭФИР · Редактор носителей</title>
+  <link rel="icon" href="assets/logo/symbol.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="assets/logo/symbol.svg" alt="" width="22" height="22">
+      <b>Э Ф И Р</b><span class="sub">редактор носителей</span>
+    </div>
+    <nav id="tabs" class="tabs"></nav>
+    <div id="proj" class="proj"></div>
+  </header>
+  <main class="main">
+    <aside id="panel" class="panel"></aside>
+    <section id="stage" class="stage">
+      <canvas id="view" width="1080" height="1350"></canvas>
+      <span id="dims" class="dims"></span>
+    </section>
+  </main>
+  <script src="lib/jspdf.umd.min.js"></script>
+  <script src="lib/jszip.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

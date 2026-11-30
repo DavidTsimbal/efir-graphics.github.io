@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Layer_2" data-name="Layer 2" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 543.08 561.72">
+  <defs>
+    <style>
+      .cls-1 {
+        fill: #fff;
+      }
+    </style>
+  </defs>
+  <g id="Layer_0" data-name="Layer 0">
+    <g>
+      <circle class="cls-1" cx="417.22" cy="443.62" r="25"/>
+      <circle class="cls-1" cx="271.54" cy="526.72" r="35"/>
+      <circle class="cls-1" cx="271.54" cy="278.95" r="55"/>
+      <circle class="cls-1" cx="271.54" cy="145.71" r="46"/>
+      <circle class="cls-1" cx="271.54" cy="415.09" r="46"/>
+      <circle class="cls-1" cx="417.22" cy="215.81" r="35"/>
+      <circle class="cls-1" cx="125.87" cy="215.81" r="35"/>
+      <circle class="cls-1" cx="417.22" cy="347" r="35"/>
+      <circle class="cls-1" cx="125.87" cy="347" r="35"/>
+      <circle class="cls-1" cx="125.87" cy="443.62" r="25"/>
+      <circle class="cls-1" cx="518.08" cy="281.85" r="25"/>
+      <circle class="cls-1" cx="125.87" cy="117.64" r="25"/>
+      <circle class="cls-1" cx="417.22" cy="117.64" r="25"/>
+      <circle class="cls-1" cx="271.54" cy="35" r="35"/>
+      <circle class="cls-1" cx="25" cy="281.85" r="25"/>
+    </g>
+  </g>
+</svg>

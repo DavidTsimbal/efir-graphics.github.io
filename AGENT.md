@@ -1,0 +1,52 @@
+# API редактора ЭФИР для агента
+
+Приложение открывает в браузере глобальный объект `window.EFIR`. Агент (например, Claude в браузере) может собрать носитель без кликов по интерфейсу: открыть страницу, вызвать методы через консоль или JS-инструмент и скачать файлы.
+
+Правила стиля (цвета, шрифты, что нельзя делать) описаны в `ЭФИР_гайд_для_агента.md` в папке айдентики. Приложение уже соблюдает их по умолчанию.
+
+## Быстрый пример: пост спикера
+
+```js
+await EFIR.layout.setImage('https://…/speaker.png'); // лучше PNG с уже вырезанным фоном
+EFIR.layout.set({
+  format: 'insta',            // insta | square | a4 | wide
+  style: 'headline',          // headline («СПИКЕР» на ширину) | card (имя слева + детали)
+  direction: 'phys',          // robo | eng | phys | all — форма и цвет облака
+  title: 'Спикер',
+  subtitle: 'Генадий Павлюк',
+  details: 'Тема: Квантовая оптика\nВремя: 12:30',
+  header: true,
+  cloud: { count: 1, seed: 7, hard: 0.6 },
+});
+EFIR.switchTab('layout');
+await EFIR.export('layout', { formats: ['png', 'pdf'], scales: ['1', '2'] });
+```
+
+## Методы
+
+| Метод | Что делает |
+|---|---|
+| `EFIR.switchTab(id)` | `layout`, `pattern`, `cloud`, `photo` |
+| `EFIR.state()` / `EFIR.load(obj)` | весь проект в JSON и загрузка проекта |
+| `EFIR.layout.set(fields)` | поля макета (список ниже) |
+| `EFIR.layout.setImage(src)` / `clearImage()` | главное изображение (URL, dataURL, canvas) |
+| `EFIR.pattern.set(opts)` | `w, h, cols, fit ('bleed'/'inside'), bg ('black'/'transparent'), source ('full'/'noise'/'image'), noiseScale, noiseThr, seed, imageThr, invert, tone, multiScale, depth, colorMode ('single'/'random'/'zones'/'image'), color, colors[], anim{type,dir,duration}` |
+| `EFIR.pattern.setImage(src)` | перевести изображение в паттерн |
+| `EFIR.pattern.svg()` | SVG-строка текущего паттерна |
+| `EFIR.cloud.set(opts)` | новое облако: `shape ('circle'/'square'/'triangle'/'blob'), palette ('cyan'/'blue'/'red'/'csk'/'cb'/'mono'), seed, rows, irregular, warp, contrast, brightness, darkEdge, softness` |
+| `EFIR.cloud.getMesh()` / `setMesh(m)` | сетка облака: `{rows, cols, nodes:[{x,y,c:[r,g,b],a}]}`, где x и y заданы в долях 0..1 |
+| `EFIR.photo.load(src)` → `removeBackground()` → `toLayout()` | подготовка фото |
+| `EFIR.photo.set({exposure, contrast, highlights, shadows, saturation, temperature, expand, hardness, feather})` | цветокоррекция и маска |
+| `EFIR.render(tab, scale)` | PNG текущей вкладки в виде dataURL (без скачивания) |
+| `EFIR.export(tab, {formats, scales})` | скачать файлы: `formats` из `png, jpg, svg, pdf`; `scales` из `'0.5','1','2','3','4'` |
+
+### Поля `layout.set`
+`format, style, direction, title, subtitle, details, header, place, date, blueprint (размерные линии), dimLabel, img {scale, x, y}, cloud {mode ('auto'/'editor'), count 1–3, seed, scale, x, y, soft, hard, below, above}, bg ('none'/'grid'/'mm'/'stars'), bgOpacity, bgFade, noise, noiseOpacity`.
+
+Смещения `img.x/y` и `cloud.x/y` задаются в долях ширины и высоты холста.
+
+## Советы
+- В «Деталях» строка `Подпись: значение` получает жирную подпись. Пустая строка даёт отступ.
+- Пост проекта: `style:'headline', title:'Проект', blueprint:true, dimLabel:'11М2'`. Объект при этом должен быть вырезан.
+- Карточка участника: `style:'card', title:'Имя Фамилия', details:'Класс: …\n\nПрофиль: …'`.
+- Перебирайте `cloud.seed`, пока облако не ляжет удачно. Проверяйте результат через `EFIR.render()`.
