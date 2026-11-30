@@ -112,3 +112,21 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bord
   .seg button, .btn { padding: 10px; }
   input[type=range] { height: 30px; }
 }
+
+/* Слои макета */
+.layers { display: flex; flex-direction: column; border: 1px solid var(--line2); border-radius: var(--r); overflow: hidden; }
+.layer { display: flex; align-items: stretch; border-bottom: 1px solid var(--line); background: #000; }
+.layer:last-child { border-bottom: 0; }
+.layer.on { background: #10203f; }
+.layer.off .lname { color: #5c5d63; }
+.layer button { background: none; border: 0; cursor: pointer; color: var(--txt); padding: 7px 8px; }
+.layer .eye { width: 32px; color: var(--acc); font-size: 12px; }
+.layer.off .eye { color: #5c5d63; }
+.layer .lname { flex: 1; text-align: left; display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.layer .lname i { font-style: normal; width: 14px; text-align: center; color: var(--dim); flex: none; }
+.layer .lbtn { width: 30px; color: var(--dim); text-align: center; }
+.layer .lbtn:hover { color: var(--txt); }
+.layer .lbtn.ph { display: inline-block; }
+.props { display: flex; flex-direction: column; gap: 10px; border-left: 2px solid #3d7bff; padding-left: 12px; }
+.props-title { font: 400 11px var(--head); letter-spacing: .1em; text-transform: uppercase; color: #9fb8ff; }
+@media (max-width: 820px) { .layer button { padding: 10px 8px; } .layer .lbtn { width: 38px; } }

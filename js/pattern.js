@@ -11,7 +11,7 @@ export const state = {
   imageThr: 0.5, invert: false, tone: true, multiScale: false, depth: 2,
   colorMode: 'zones', color: 'white', colors: ['cyan', 'blue', 'red'], sprinkle: 0.25,
   brushMode: 'off', brushSize: 70, brushColor: 'auto',
-  anim: { type: 'reveal-linear', dir: 'ltr', duration: 4 },
+  anim: { type: 'reveal-linear', dir: 'ltr', duration: 4, density: 0.55, speed: 1, allDots: true },
 };
 const PRESETS = {
   '1080x1350': 'Пост 4:5 · 1080×1350', '1080x1080': 'Квадрат · 1080×1080', '1080x1920': 'Сторис · 1080×1920',
@@ -179,6 +179,24 @@ function dotFrame(d, t, W, H) {
     case 'reveal-chaos': { const t0 = p.rnd * p.span; return [clamp((t - t0) / 0.12), d.c]; }
     case 'shimmer': { const v = 0.5 + 0.5 * Math.sin((t * (0.8 + p.rnd * 1.6) + p.rnd * 7) * Math.PI * 2 / 1.5); return [v > 0.25 ? 1 : 0.15 + v * 2, d.c]; }
     case 'flow-linear': { const ph = p.pos * 2 - t / a.duration * 2; const i = ((Math.floor(ph * cols.length) % cols.length) + cols.length) % cols.length; return [1, cols[i]]; }
+    case 'blink-random': {
+      // точки включаются и выключаются в случайных местах; цикл замкнут по длительности
+      const rate = 2 * a.speed, N = Math.max(1, Math.round(a.duration * rate));
+      const step = ((Math.floor(t * rate + p.rnd * N) % N) + N) % N;
+      const r = rng(step * 7919 + Math.round(p.rnd * 1e6)); r();
+      return [r() < a.density ? 1 : 0, d.c];
+    }
+    case 'blink-zones': {
+      // загораются и гаснут целые области: поле шума движется по кругу → бесшовный цикл
+      const k = 2.4 / Math.max(W, H), ang = t / a.duration * Math.PI * 2 * Math.max(1, Math.round(a.speed)), R = 1.2;
+      const v = fbm(d.x * k + Math.cos(ang) * R + 7, d.y * k + Math.sin(ang) * R + 7, 3, state.seed + 77, 3);
+      return [v > 1 - a.density * 0.9 - 0.05 ? 1 : 0, d.c];
+    }
+    case 'blink-wave': {
+      // волна: полоса включённых точек проходит по направлению и гасит точки за собой
+      const ph = ((p.pos - t / a.duration * Math.max(1, Math.round(a.speed))) % 1 + 1) % 1;
+      return [ph < a.density * 0.6 ? 1 : 0, d.c];
+    }
     case 'flow-chaos': { const step = Math.floor(t * (1 + p.rnd * 3) + p.rnd * 10); const r = rng(step * 7919 + Math.round(p.rnd * 1e6)); r(); return [1, cols[Math.floor(r() * cols.length) % cols.length]]; }
   }
   return [1, d.c];
@@ -190,8 +208,9 @@ export function draw(ctx, W, H, t = null) {
   ctx.save();
   if (state.bg === 'black') { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); } else ctx.clearRect(0, 0, W, H);
   ctx.scale(sx, sy);
+  const blink = t !== null && state.anim.type.startsWith('blink') && state.anim.allDots;
   for (const d of dots) {
-    if (!d.on) continue;
+    if (!d.on && !blink) continue;
     let alpha = 1, c = d.c;
     if (t !== null) { [alpha, c] = dotFrame(d, t, state.w, state.h); if (alpha <= 0) continue; }
     ctx.globalAlpha = alpha; ctx.fillStyle = c;
@@ -203,7 +222,8 @@ export function draw(ctx, W, H, t = null) {
 let playing = false, playStart = 0;
 function viewDraw(view) {
   const ctx = view.getContext('2d');
-  const t = playing ? ((performance.now() - playStart) / 1000) % (state.anim.duration + 0.8) : null;
+  const loop = state.anim.type.startsWith('blink') || state.anim.type.startsWith('flow') || state.anim.type === 'shimmer';
+  const t = playing ? ((performance.now() - playStart) / 1000) % (state.anim.duration + (loop ? 0 : 0.8)) : null;
   draw(ctx, view.width, view.height, t === null ? null : Math.min(t, state.anim.duration));
   if (state.brushMode !== 'off' && cursor) {
     const k = view.width / state.w;
@@ -319,7 +339,10 @@ export function buildPanel(root, appRef) {
       hint('Кисть включает и выключает точки знаков на месте — без смещений и новых размеров.'),
     ),
     section('Анимация',
-      select('Тип', state.anim, 'type', { 'reveal-linear': 'Линейное проявление', 'reveal-chaos': 'Хаотичное проявление', 'flow-linear': 'Линейное переливание', 'flow-chaos': 'Хаотичное переливание', shimmer: 'Мерцание' }),
+      select('Тип', state.anim, 'type', { 'reveal-linear': 'Линейное проявление', 'reveal-chaos': 'Хаотичное проявление', 'flow-linear': 'Линейное переливание', 'flow-chaos': 'Хаотичное переливание', shimmer: 'Мерцание', 'blink-random': 'Вкл/выкл точек: случайно', 'blink-zones': 'Вкл/выкл точек: областями', 'blink-wave': 'Вкл/выкл точек: волной' }),
+      slider('Доля включённых точек (вкл/выкл)', state.anim, 'density', 0.1, 0.95, 0.01, null, v => Math.round(v * 100) + '%'),
+      slider('Скорость (вкл/выкл)', state.anim, 'speed', 0.25, 4, 0.25, null, v => v + '×'),
+      toggle('Вкл/выкл по всей решётке, а не только в форме паттерна', state.anim, 'allDots'),
       select('Направление', state.anim, 'dir', { ltr: 'Слева направо', rtl: 'Справа налево', ttb: 'Сверху вниз', btt: 'Снизу вверх', center: 'Из центра' }),
       slider('Длительность, с', state.anim, 'duration', 1, 15, 0.5),
       row(button('▶ Превью', e => { playing = !playing; playStart = performance.now(); e.target.textContent = playing ? '■ Стоп' : '▶ Превью'; app.requestDraw(); })),
@@ -339,6 +362,6 @@ export const module = {
   get size() { return { w: state.w, h: state.h }; },
   buildPanel, draw: viewDraw, pointer, exportTarget,
   serialize: () => ({ ...state, anim: { ...state.anim }, overrides: [...overrides] }),
-  load(o) { const { overrides: ov, ...rest } = o; Object.assign(state, rest); overrides.clear(); (ov || []).forEach(([k, v]) => overrides.set(k, v)); generate(); },
+  load(o) { const { overrides: ov, anim, ...rest } = o; Object.assign(state, rest); if (anim) Object.assign(state.anim, anim); overrides.clear(); (ov || []).forEach(([k, v]) => overrides.set(k, v)); generate(); },
   stats: () => ({ dots: dots.length, visible: dots.filter(d => d.on).length }),
 };

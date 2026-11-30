@@ -30,10 +30,14 @@ await EFIR.export('layout', { formats: ['png', 'pdf'], scales: ['1', '2'] });
 | `EFIR.state()` / `EFIR.load(obj)` | весь проект в JSON и загрузка проекта |
 | `EFIR.layout.set(fields)` | поля макета (список ниже) |
 | `EFIR.layout.setImage(src)` / `clearImage()` | главное изображение (URL, dataURL, canvas) |
-| `EFIR.pattern.set(opts)` | `w, h, cols, fit ('bleed'/'inside'), bg ('black'/'transparent'), source ('full'/'noise'/'image'), noiseScale, noiseThr, seed, imageThr, invert, tone, multiScale, depth, colorMode ('single'/'random'/'zones'/'image'), color, colors[], anim{type,dir,duration}` |
+| `EFIR.layout.layers()` | список слоёв снизу вверх: `id, type, name, visible` и параметры |
+| `EFIR.layout.addLayer(type, opts)` | `'text'` `{content, x, y, w, size}` · `'dim'` `{a:[x,y], b:[x,y], label, dashed, ticks, flip, size}` · `'callout'` `{p:[x,y], tip:[x,y], text, size}`; координаты в долях холста |
+| `EFIR.layout.moveLayer(id, ±1)` / `removeLayer(id)` / `select(id)` | порядок, удаление (только добавленные слои), выделение |
+| `EFIR.pattern.set(opts)` | `w, h, cols, fit ('bleed'/'inside'), bg ('black'/'transparent'), source ('full'/'noise'/'image'), noiseScale, noiseThr, seed, imageThr, invert, tone, multiScale, depth, colorMode ('single'/'random'/'zones'/'image'), color, colors[], anim{type ('reveal-linear','reveal-chaos','flow-linear','flow-chaos','shimmer','blink-random','blink-zones','blink-wave'), dir, duration, density, speed, allDots}` |
 | `EFIR.pattern.setImage(src)` | перевести изображение в паттерн |
 | `EFIR.pattern.svg()` | SVG-строка текущего паттерна |
 | `EFIR.cloud.set(opts)` | новое облако: `shape ('circle'/'square'/'triangle'/'blob'), palette ('cyan'/'blue'/'red'/'csk'/'cb'/'mono'), seed, rows, irregular, warp, contrast, brightness, darkEdge, softness` |
+| `EFIR.cloud.toLayout()` | отправить текущее облако в макет (источник облаков: «Из редактора») |
 | `EFIR.cloud.getMesh()` / `setMesh(m)` | сетка облака: `{rows, cols, nodes:[{x,y,c:[r,g,b],a}]}`, где x и y заданы в долях 0..1 |
 | `EFIR.photo.load(src)` → `removeBackground()` → `toLayout()` | подготовка фото |
 | `EFIR.photo.set({exposure, contrast, highlights, shadows, saturation, temperature, expand, hardness, feather})` | цветокоррекция и маска |
@@ -41,7 +45,9 @@ await EFIR.export('layout', { formats: ['png', 'pdf'], scales: ['1', '2'] });
 | `EFIR.export(tab, {formats, scales})` | скачать файлы: `formats` из `png, jpg, svg, pdf`; `scales` из `'0.5','1','2','3','4'` |
 
 ### Поля `layout.set`
-`format, style, direction, title, subtitle, details, header, place, date, blueprint (размерные линии), dimLabel, img {scale, x, y}, cloud {mode ('auto'/'editor'), count 1–3, seed, scale, x, y, soft, hard, below, above}, bg ('none'/'grid'/'mm'/'stars'), bgOpacity, bgFade, noise, noiseOpacity`.
+`format, style, direction, title, subtitle, details, place, date, dimLabel, img {scale, x, y}, cloud {mode ('auto'/'custom'), count 1–3, seed, scale, x, y, soft, hard, items:[{dx,dy,s}]}, bg ('none'/'grid'/'mm'/'stars'), bgOpacity, bgFade, noiseOpacity`.
+
+Видимость: `header`, `blueprint`, `noise` (true/false) или `layers: { title: { visible, dx, dy, size }, cloudHL: { visible:false } }`. Без шапки макет поднимается.
 
 Смещения `img.x/y` и `cloud.x/y` задаются в долях ширины и высоты холста.
 

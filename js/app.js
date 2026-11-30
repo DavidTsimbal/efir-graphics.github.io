@@ -8,7 +8,7 @@ import * as mesh from './mesh.js';
 import * as layout from './layout.js';
 import * as photo from './photo.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const modules = { layout: layout.module, pattern: pattern.module, cloud: mesh.module, photo: photo.module };
 const STORE = 'efir-editor-v1';
 
@@ -52,14 +52,37 @@ function toDesign(e) {
 
 function bindPointer() {
   const v = app.view; let active = false;
+  const touches = new Map(); let pinchD0 = 0, pinching = false;
+  const dist = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
   v.addEventListener('pointerdown', e => {
     const p = modules[app.current].pointer;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2 && p.pinch) {
+      // второй палец: вместо перетаскивания — масштаб
+      if (active) { active = false; p.up && p.up(toDesign(e)); }
+      pinchD0 = dist(); pinching = p.pinch(1, 'start');
+      v.setPointerCapture(e.pointerId); e.preventDefault(); return;
+    }
     if (p.down && p.down(toDesign(e))) { active = true; v.setPointerCapture(e.pointerId); e.preventDefault(); }
   });
-  v.addEventListener('pointermove', e => { const p = modules[app.current].pointer; p.move && p.move(toDesign(e)); });
-  const end = e => { if (!active) return; active = false; const p = modules[app.current].pointer; p.up && p.up(toDesign(e)); };
+  v.addEventListener('pointermove', e => {
+    const p = modules[app.current].pointer;
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinching && touches.size === 2) { p.pinch(dist() / (pinchD0 || 1), 'move'); return; }
+    p.move && p.move(toDesign(e));
+  });
+  const end = e => {
+    touches.delete(e.pointerId);
+    const p = modules[app.current].pointer;
+    if (pinching) { if (touches.size < 2) { pinching = false; p.pinch(1, 'end'); } return; }
+    if (!active) return; active = false; p.up && p.up(toDesign(e));
+  };
   v.addEventListener('pointerup', end); v.addEventListener('pointercancel', end);
   v.addEventListener('pointerleave', () => { const p = modules[app.current].pointer; p.leave && p.leave(); });
+  v.addEventListener('wheel', e => {
+    const p = modules[app.current].pointer;
+    if (p.wheel && p.wheel(toDesign(e), e.deltaY)) e.preventDefault();
+  }, { passive: false });
 }
 
 // ——— Вкладки ———
@@ -104,10 +127,26 @@ window.EFIR = {
   formats: FORMATS,
   switchTab, state: serializeAll, load: o => loadAll(o),
   layout: {
-    set(fields) { const { img, cloud, ...rest } = fields || {}; Object.assign(layout.state, rest); if (img) Object.assign(layout.state.img, img); if (cloud) Object.assign(layout.state.cloud, cloud); syncAll(app.panels.layout); if (rest.format && app.current === 'layout') switchTab('layout'); requestDraw(); return layout.state; },
+    set(fields) {
+      const { img, cloud, header, blueprint, noise, layers, ...rest } = fields || {};
+      Object.assign(layout.state, rest);
+      if (img) Object.assign(layout.state.img, img);
+      if (cloud) Object.assign(layout.state.cloud, cloud);
+      const visOf = { header, blueprint, noise };
+      for (const [id, v] of Object.entries(visOf)) if (v !== undefined) { const l = layout.state.layers.find(x => x.id === id); if (l) l.visible = !!v; }
+      if (layers) for (const [id, patch] of Object.entries(layers)) { const l = layout.state.layers.find(x => x.id === id); if (l) Object.assign(l, patch); }
+      layout.refresh(); syncAll(app.panels.layout);
+      if (rest.format && app.current === 'layout') switchTab('layout');
+      requestDraw(); return layout.state;
+    },
     setImage: async src => { await layout.setImage(src); requestDraw(); },
     clearImage: () => layout.clearImage(),
     get: () => JSON.parse(JSON.stringify(layout.state)),
+    layers: () => layout.state.layers.map(l => ({ ...l })),
+    addLayer: (type, opts) => layout.addLayer(type, opts),
+    removeLayer: id => layout.removeLayer(id),
+    moveLayer: (id, dir) => layout.moveLayer(id, dir),
+    select: (id, sub) => layout.selectLayer(id, sub),
   },
   pattern: {
     set(opts) { const { anim, ...rest } = opts || {}; Object.assign(pattern.state, rest); if (anim) Object.assign(pattern.state.anim, anim); syncAll(app.panels.pattern); pattern.generate(); if (app.current === 'pattern') setDesignSize(pattern.state.w, pattern.state.h); return pattern.state; },
@@ -119,6 +158,7 @@ window.EFIR = {
     set(opts) { mesh.module.regenerate(opts); syncAll(app.panels.cloud); return mesh.state; },
     getMesh: () => mesh.cloneMesh(mesh.getMesh()),
     setMesh: m => mesh.setMesh(m),
+    toLayout: () => mesh.sendToLayout(),
   },
   photo: {
     load: async (src, name) => { await photo.setSource(src, name); requestDraw(); },

@@ -291,6 +291,14 @@ const exportTarget = () => ({
   },
 });
 
+// Облако из редактора → макет (копия сетки; правки здесь потом не меняют макет, пока не отправите снова)
+export function sendToLayout() {
+  if (!app) return;
+  app.modules.layout.setCloudMesh(mesh, state.w / state.h, state.softness);
+  app.switchTab('layout');
+  toast('Облако в макете. Выделите его на холсте, чтобы подвинуть или масштабировать', 4500);
+}
+
 // ——— Панель ———
 export function buildPanel(root, appRef) {
   app = appRef;
@@ -308,7 +316,7 @@ export function buildPanel(root, appRef) {
       r(select('Направление', state, 'preset', { robo: 'Робототехника — круг, циан', eng: 'Инженерия — квадрат, синий', phys: 'Физика — треугольник, красный', all: 'Общее — пятно, ЦСК', custom: 'Своё' }, applyPreset)),
       r(select('Форма', state, 'shape', SHAPES, () => { state.preset = 'custom'; regenerate(); })),
       r(select('Окраска', state, 'palette', Object.fromEntries(Object.entries(CLOUD_PALETTES).map(([k, v]) => [k, v.name])), () => { state.preset = 'custom'; regenerate(); })),
-      row(button('🎲 Новое облако', () => { state.seed = Math.floor(Math.random() * 1e6); regenerate(); }, 'primary')),
+      row(button('🎲 Новое облако', () => { state.seed = Math.floor(Math.random() * 1e6); regenerate(); }, 'primary'), button('→ Отправить в макет', sendToLayout)),
       r(slider('Плотность сетки', state, 'rows', 4, 10, 1, () => { state.cols = state.rows; regenerate(); })),
       r(slider('Неровность контура', state, 'irregular', 0, 1, 0.01, regenerate)),
       r(slider('Искривление сетки', state, 'warp', 0, 1, 0.01, regenerate)),
@@ -322,6 +330,7 @@ export function buildPanel(root, appRef) {
       row(button('+ ряд/колонка', () => { mesh = resample(mesh, Math.min(14, mesh.rows + 1), Math.min(14, mesh.cols + 1)); selected = -1; refreshNode(); app.requestDraw(); }),
         button('− ряд/колонка', () => { mesh = resample(mesh, Math.max(3, mesh.rows - 1), Math.max(3, mesh.cols - 1)); selected = -1; refreshNode(); app.requestDraw(); })),
       slider('Мягкость (размытие)', state, 'softness', 0, 1, 0.01, () => app.requestDraw()),
+      row(button('→ Отправить в макет', sendToLayout, 'primary')),
       segmented('Фон просмотра', state, 'bg', { gray: 'Серый', black: 'Чёрный' }, () => app.requestDraw()),
     ),
     section('Размер холста', row(wN, hN)),
@@ -344,4 +353,5 @@ export const module = {
   serialize: () => ({ ...state, anim: { ...state.anim }, mesh: cloneMesh(mesh) }),
   load(o) { const { mesh: m, ...rest } = o; Object.assign(state, rest); mesh = m ? cloneMesh(m) : generateMesh({ ...state, aspect: state.w / state.h }); selected = -1; refreshNode(); app && app.requestDraw(); },
   regenerate: (opts = {}) => { Object.assign(state, opts); regenerate(); },
+  sendToLayout,
 };
