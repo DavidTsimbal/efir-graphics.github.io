@@ -22,6 +22,20 @@ EFIR.switchTab('layout');
 await EFIR.export('layout', { formats: ['png', 'pdf'], scales: ['1', '2'] });
 ```
 
+## Документы: дипломы, сертификаты, письма
+
+```js
+EFIR.switchTab('docs');
+EFIR.docs.template('diploma', 2);          // diploma (место 1|2|3) | cert | letter_help | letter_speaker
+EFIR.docs.set({ name: 'Иван Петров', sub: 'команда «Импульс»', date: '16.01.2027' });
+await EFIR.export('docs', { formats: ['pdf', 'png'], scales: ['1'] });
+// много имён сразу — один многостраничный PDF:
+await EFIR.docs.batchPdf(['Мария Иванова | команда «Инерция» | 1', 'Иван Петров | команда «Импульс» | 2']);
+// письма: 'Обращение | выделенная строка'
+```
+
+Поля `docs.set`: `kind, place, bleed, date, label (пусто — авто), name, sub, desc ({место} → цифра), sig1, role1, sig2, role2, greeting, body (абзацы через пустую строку), highlight, cloud {img 58–65, rot 0|90|180|270, scale, x, y (pt)}, batch`.
+
 ## Методы
 
 | Метод | Что делает |

@@ -66,6 +66,7 @@ export function loadFonts(base = './assets/fonts/') {
   if (fontsReady) return fontsReady;
   const list = [
     ['Unbounded', 'Unbounded-Regular.ttf', '400'],
+    ['Unbounded', 'Unbounded-Medium.ttf', '500'],
     ['Unbounded', 'Unbounded-Black.ttf', '900'],
     ['Ubuntu Mono', 'UbuntuMono-Regular.ttf', '400'],
     ['Ubuntu Mono', 'UbuntuMono-Bold.ttf', '700'],

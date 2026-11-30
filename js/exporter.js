@@ -64,8 +64,8 @@ async function makePdf(target, canvas, scale, w, h, mm) {
   const { jsPDF } = window.jspdf;
   const unit = mm ? 'mm' : 'pt';
   const pw = mm ? mm[0] : w * 0.75 * scale, ph = mm ? mm[1] : h * 0.75 * scale;
-  const doc = new jsPDF({ unit, format: [pw, ph], orientation: pw > ph ? 'l' : 'p', compress: true });
-  if (target.pdfVector) target.pdfVector(doc, pw, ph);
+  const doc = new jsPDF({ unit, format: [pw, ph], orientation: pw > ph ? 'l' : 'p', compress: true, putOnlyUsedFonts: true });
+  if (target.pdfVector) { if (target.prepare) await target.prepare(); target.pdfVector(doc, pw, ph); }
   else if (target.transparent) doc.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, pw, ph, undefined, 'FAST');
   else doc.addImage(flatten(canvas).toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, pw, ph, undefined, 'FAST');
   return doc.output('blob');

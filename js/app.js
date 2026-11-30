@@ -7,9 +7,10 @@ import * as pattern from './pattern.js';
 import * as mesh from './mesh.js';
 import * as layout from './layout.js';
 import * as photo from './photo.js';
+import * as docs from './docs.js';
 
-const VERSION = '0.2.0';
-const modules = { layout: layout.module, pattern: pattern.module, cloud: mesh.module, photo: photo.module };
+const VERSION = '0.3.0';
+const modules = { layout: layout.module, docs: docs.module, pattern: pattern.module, cloud: mesh.module, photo: photo.module };
 const STORE = 'efir-editor-v1';
 
 const app = {
@@ -166,6 +167,13 @@ window.EFIR = {
     set(adj) { Object.assign(photo.state, adj); syncAll(app.panels.photo); requestDraw(); },
     toLayout: async () => { const r = photo.result(true); if (r) await layout.setImage(r); },
   },
+  docs: {
+    template(kind, place) { docs.applyPreset(kind || docs.state.kind, place || docs.state.place); syncAll(app.panels.docs); if (app.current === 'docs') switchTab('docs'); requestDraw(); return docs.state; },
+    set(fields) { const { cloud, ...rest } = fields || {}; Object.assign(docs.state, rest); if (cloud) Object.assign(docs.state.cloud, cloud); syncAll(app.panels.docs); if (app.current === 'docs') switchTab('docs'); requestDraw(); return docs.state; },
+    get: () => JSON.parse(JSON.stringify(docs.state)),
+    batchPdf: list => { if (list) docs.state.batch = Array.isArray(list) ? list.join('\n') : list; return docs.batchPdf(); },
+    batchPng: list => { if (list) docs.state.batch = Array.isArray(list) ? list.join('\n') : list; return docs.batchPng(); },
+  },
   render: renderTab,
   export: (id = app.current, opts = {}) => runExport(modules[id].exportTarget(), { ...exportSettings, ...opts }),
   help: () => 'См. AGENT.md в репозитории: EFIR.layout.set({...}), EFIR.export("layout", {formats:["png","pdf"], scales:["1","2"]})',
@@ -176,6 +184,7 @@ async function boot() {
   busy(true, 'Загружаю шрифты…');
   await loadFonts();
   await layout.init();
+  await docs.init();
   app.view = document.getElementById('view');
   const panel = document.getElementById('panel'), tabs = document.getElementById('tabs');
   for (const [id, m] of Object.entries(modules)) {
