@@ -8,13 +8,17 @@ import * as mesh from './mesh.js';
 import * as layout from './layout.js';
 import * as photo from './photo.js';
 import * as docs from './docs.js';
+import * as poster from './poster.js';
 
-const VERSION = '0.3.0';
-const modules = { layout: layout.module, docs: docs.module, pattern: pattern.module, cloud: mesh.module, photo: photo.module };
-const STORE = 'efir-editor-v1';
+const VERSION = '0.4.0';
+// ?mode=poster (или #poster) — режим лицеиста: только постер и обработка фото
+const STUDENT = /(^|[?&])mode=poster\b/.test(location.search) || location.hash === '#poster';
+const ALL = { layout: layout.module, docs: docs.module, poster: poster.module, pattern: pattern.module, cloud: mesh.module, photo: photo.module };
+const modules = STUDENT ? { poster: poster.module, photo: photo.module } : ALL;
+const STORE = STUDENT ? 'efir-poster-v1' : 'efir-editor-v1';
 
 const app = {
-  modules, current: 'layout', design: { w: 1080, h: 1350 },
+  modules, current: STUDENT ? 'poster' : 'layout', design: { w: 1080, h: 1350 }, student: STUDENT,
   view: null, panels: {},
   requestDraw, setDesignSize, switchTab, save: null,
 };
@@ -33,6 +37,7 @@ function requestDraw() {
 function setDesignSize(w, h) { app.design = { w, h }; fitView(); requestDraw(); }
 
 function fitView() {
+  if (modules[app.current].customStage) return;
   const stage = document.getElementById('stage'), v = app.view;
   const pad = 16, aw = stage.clientWidth - pad * 2, ah = stage.clientHeight - pad * 2;
   if (aw <= 0 || ah <= 0) return;
@@ -89,10 +94,16 @@ function bindPointer() {
 // ——— Вкладки ———
 function switchTab(id) {
   if (!modules[id]) return;
+  const prev = modules[app.current], next = modules[id];
+  if (prev !== next && prev.unmount) prev.unmount();
   app.current = id;
+  const stage = document.getElementById('stage');
+  stage.classList.toggle('custom', !!next.customStage);
+  if (next.customStage) next.mount(stage);
   document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === id));
   Object.entries(app.panels).forEach(([k, p]) => { p.hidden = k !== id; });
   syncAll(app.panels[id]);
+  if (next.customStage) { next.draw(); document.getElementById('panel').scrollTop = 0; return; }
   const s = modules[id].size; setDesignSize(s.w, s.h);
   document.getElementById('panel').scrollTop = 0;
 }
@@ -174,6 +185,8 @@ window.EFIR = {
     batchPdf: list => { if (list) docs.state.batch = Array.isArray(list) ? list.join('\n') : list; return docs.batchPdf(); },
     batchPng: list => { if (list) docs.state.batch = Array.isArray(list) ? list.join('\n') : list; return docs.batchPng(); },
   },
+  poster: poster.api,
+  student: STUDENT,
   render: renderTab,
   export: (id = app.current, opts = {}) => runExport(modules[id].exportTarget(), { ...exportSettings, ...opts }),
   help: () => 'См. AGENT.md в репозитории: EFIR.layout.set({...}), EFIR.export("layout", {formats:["png","pdf"], scales:["1","2"]})',
@@ -186,6 +199,7 @@ async function boot() {
   await layout.init();
   await docs.init();
   app.view = document.getElementById('view');
+  if (STUDENT) { document.body.classList.add('student'); document.title = 'Научный постер A1 · Лицей НИУ ВШЭ'; }
   const panel = document.getElementById('panel'), tabs = document.getElementById('tabs');
   for (const [id, m] of Object.entries(modules)) {
     tabs.append(el('button', { type: 'button', 'data-tab': id, onclick: () => switchTab(id) }, el('i', {}, m.icon), el('span', {}, m.title)));
@@ -198,6 +212,7 @@ async function boot() {
   );
   for (const [id, m] of Object.entries(modules)) m.buildPanel(app.panels[id], app);
   try { const saved = JSON.parse(localStorage.getItem(STORE) || 'null'); if (saved) loadAll(saved); } catch (e) { console.warn(e); }
+  if (STUDENT) app.current = 'poster';
   bindPointer();
   new ResizeObserver(() => { fitView(); requestDraw(); }).observe(document.getElementById('stage'));
   switchTab(app.current);

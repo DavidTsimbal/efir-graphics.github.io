@@ -70,3 +70,36 @@ await EFIR.docs.batchPdf(['Мария Иванова | команда «Инер
 - Пост проекта: `style:'headline', title:'Проект', blueprint:true, dimLabel:'11М2'`. Объект при этом должен быть вырезан.
 - Карточка участника: `style:'card', title:'Имя Фамилия', details:'Класс: …\n\nПрофиль: …'`.
 - Перебирайте `cloud.seed`, пока облако не ляжет удачно. Проверяйте результат через `EFIR.render()`.
+
+
+## Научный постер A1 (`EFIR.poster`)
+
+```js
+EFIR.switchTab('poster');
+EFIR.poster.template('physics', 'portrait');   // physics | engineering | robotics | empty; portrait | landscape
+EFIR.poster.set({ title: 'Название работы', authors: 'И. Петров', affil: 'Лицей НИУ ВШЭ, 10 класс', label: 'Исследовательская работа', footer: '' });
+const blocks = EFIR.poster.get().blocks;        // { id, type, x, y, w, h (мм), … }
+EFIR.poster.update(blocks[0].id, { heading: 'Введение', body: 'Текст с **жирным**, *курсивом* и формулой $T = 2\\pi\\sqrt{L/g}$\n$$E = \\frac{mv^2}{2}$$\n- пункт' });
+const img = blocks.find(b => b.type === 'image');
+await EFIR.poster.addFile('photo.jpg', 'photo.jpg', img.id);   // картинка или PDF в блок (4-й аргумент — страница PDF)
+EFIR.poster.pasteTable('A\tB\n1\t2');          // TSV или HTML-таблица из Excel → новый блок таблицы
+EFIR.poster.addBlock('chart', { kind: 'scatter', trend: true, xLabel: '$L$, м', yLabel: '$T^2$, с$^2$', data: [['x', 'y'], ['1', '2'], ['2', '4']], gc: 2, gr: 10, gw: 4, gh: 6 });
+EFIR.poster.addBlock('qr', { url: 'https://…', label: 'Полный текст' });
+EFIR.poster.preflight();                         // [{ level: 'err' | 'warn' | 'ok', text, id }]
+await EFIR.poster.exportPdf('rgb');              // скачать PDF для экрана; 'cmyk' — для печати
+const bytes = await EFIR.poster.buildPdfBytes('cmyk');   // Uint8Array без скачивания
+```
+
+Позиция блока — в ячейках невидимой модульной сетки: `gc`, `gr` (колонка и ряд, с 0), `gw`, `gh` (ширина и высота в модулях). Книжная A1 — 6 × 20 модулей, альбомная — 8 × 13; две колонки сетки = одна колонка текста. Поля `x, y, w, h` (мм) пересчитываются из сетки; если передать мм в `addBlock`, они округлятся до ближайших модулей.
+
+Формулы во всех текстах (абзацы, заголовки, подписи, ячейки таблиц, подписи осей) — LaTeX: `$…$` в строке, `$$…$$` отдельной строкой. Доступны пакеты ams, physics, mhchem, cancel, braket, boldsymbol. Люди набирают их в окне MathLive (`js/poster-formula.js`), оно пишет тот же LaTeX; его команды `\mleft`, `\mright`, `\differentialD` и т. п. MathJax понимает. `\placeholder{}` — незаполненная клетка: проверка перед печатью считает её ошибкой.
+
+Типы блоков и поля:
+- `text`: `heading`, `body`, `num` (нумерация раздела), `size` (pt), `headSize`, `align`, `style` (`plain` | `outline` | `tint`).
+- `image`: `asset`, `page`, `fit` (`contain` | `cover`), `caption`, `captionOn`, `trim` (обрезка полей PDF).
+- `table`: `data` (массив строк), `header`, `grid`, `size`, `caption`.
+- `chart`: `kind` (`bar` | `line` | `scatter`), `data` (первая строка — названия серий), `xLabel`, `yLabel`, `legend`, `trend`.
+- `qr`: `url`, `label`.
+
+Поля постера: `orient`, `accent` (`red` | `blue` | `cyan`), `lang` (`ru` | `en` для «Рис./Fig.»), `titleWeight` (500 | 900), `headerH` (мм), `footer`, `bleed`, `cmykVectorPdf`. В шапке только лого лицея.
+Прочее: `select(ids)`, `remove(id)`, `undo()`, `redo()`, `autoLayout()`, `png(dpi)`, `layout()`.

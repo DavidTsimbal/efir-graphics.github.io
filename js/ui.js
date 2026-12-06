@@ -81,7 +81,7 @@ export function toggle(label, obj, key, onChange) {
 
 export function text(label, obj, key, onChange, { multiline = false, placeholder = '', rows = 4 } = {}) {
   const inp = multiline ? el('textarea', { rows, placeholder }) : el('input', { type: 'text', placeholder });
-  inp.value = obj[key] || '';
+  inp.value = obj[key] || ''; inp.dataset.field = key;
   inp.addEventListener('input', () => { obj[key] = inp.value; onChange && onChange(key); });
   const row = el('label', { class: 'ctl' }, el('span', { class: 'lbl' }, label), inp);
   row.sync = () => { inp.value = obj[key] || ''; };

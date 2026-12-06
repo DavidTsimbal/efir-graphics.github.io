@@ -206,8 +206,25 @@ const exportTarget = () => ({
   },
 });
 
+// Возврат результата туда, откуда фото открыли (например, в постер)
+let returnTarget = null, retBox = null;
+export function setReturn(label, fn) { returnTarget = label && fn ? { label, fn } : null; renderReturn(); }
+function renderReturn() {
+  if (!retBox) return;
+  retBox.innerHTML = '';
+  if (!returnTarget) { retBox.hidden = true; return; }
+  retBox.hidden = false;
+  retBox.append(row(button(returnTarget.label, async () => {
+    if (!original) return toast('Сначала загрузите фото');
+    const t = returnTarget; busy(true, 'Передаю…'); await raf();
+    try { await t.fn(result(true)); returnTarget = null; renderReturn(); } finally { busy(false); }
+  }, 'primary'), button('Отмена', () => { const t = returnTarget; returnTarget = null; renderReturn(); if (t && t.cancel) t.cancel(); }, 'ghost')));
+}
+
 export function buildPanel(root, appRef) {
   app = appRef;
+  retBox = el('div', { class: 'return-bar', hidden: true });
+  root.append(retBox);
   const redraw = () => { cache = null; app.requestDraw(); };
   const adjCtls = [];
   const adj = (label, key, min, max) => { const c = slider(label, state, key, min, max, 0.01, redraw, v => (v > 0 ? '+' : '') + v.toFixed(2)); adjCtls.push(c); return c; };
@@ -242,11 +259,11 @@ export function buildPanel(root, appRef) {
     ),
     section('Просмотр',
       segmented('Фон', state, 'view', { black: 'Чёрный', gray: 'Серый', checker: 'Шахматка', mask: 'Маска' }, redraw),
-      row(button('→ Отправить в макет', async () => {
+      el('div', { class: 'to-layout' }, row(button('→ Отправить в макет', async () => {
         if (!original) return toast('Сначала загрузите фото');
         busy(true, 'Передаю в макет…'); await raf();
         await app.modules.layout.setImage(result(true)); busy(false); app.switchTab('layout');
-      }, 'primary')),
+      }, 'primary'))),
     ),
     exportSection(exportTarget),
   );
@@ -255,6 +272,6 @@ export function buildPanel(root, appRef) {
 export const module = {
   id: 'photo', title: 'Фото', icon: '◐',
   get size() { return original ? { w: preview.canvas.width, h: preview.canvas.height } : { w: 1080, h: 1350 }; },
-  buildPanel, draw: viewDraw, pointer: {}, exportTarget, setSource,
+  buildPanel, draw: viewDraw, pointer: {}, exportTarget, setSource, setReturn,
   serialize: () => ({ ...state }), load: o => Object.assign(state, o),
 };
