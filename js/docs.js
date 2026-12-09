@@ -434,6 +434,6 @@ export const module = {
   get size() { return designSize(); },
   buildPanel, draw: view => render(view.getContext('2d'), view.width, view.height, { overlay: true }), pointer, exportTarget, init,
   serialize: () => JSON.parse(JSON.stringify(state)),
-  load(o) { Object.assign(state, o, { cloud: { ...state.cloud, ...(o.cloud || {}) } }); if (certSec) refreshVisibility(); app && app.requestDraw(); },
+  load(o) { if (o && o.date === '17.01.2027') o = { ...o, date: '16.01.2027' }; const { cloud, ...rest } = o; Object.assign(state, rest); Object.assign(state.cloud, cloud || {}); /* на месте: к state.cloud привязана панель */ if (certSec) refreshVisibility(); app && app.requestDraw(); },
 };
 export { batchPdf, batchPng, fontsBase64, drawPdfPage, toSVG, geometry };

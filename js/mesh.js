@@ -351,7 +351,7 @@ export const module = {
   get size() { return { w: state.w, h: state.h }; },
   buildPanel, draw: viewDraw, pointer, exportTarget,
   serialize: () => ({ ...state, anim: { ...state.anim }, mesh: cloneMesh(mesh) }),
-  load(o) { const { mesh: m, ...rest } = o; Object.assign(state, rest); mesh = m ? cloneMesh(m) : generateMesh({ ...state, aspect: state.w / state.h }); selected = -1; refreshNode(); app && app.requestDraw(); },
+  load(o) { const { mesh: m, anim, ...rest } = o; Object.assign(state, rest); if (anim) Object.assign(state.anim, anim); /* на месте: к state.anim привязана панель */ mesh = m ? cloneMesh(m) : generateMesh({ ...state, aspect: state.w / state.h }); selected = -1; refreshNode(); app && app.requestDraw(); },
   regenerate: (opts = {}) => { Object.assign(state, opts); regenerate(); },
   sendToLayout,
 };

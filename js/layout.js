@@ -67,7 +67,7 @@ export async function setImage(src) {
   const k = Math.min(1, 3600 / Math.max(iw, ih));
   image = makeCanvas(iw * k, ih * k); image.getContext('2d').drawImage(img, 0, 0, image.width, image.height);
   imageBox = opaqueBox(image);
-  state.img = { scale: 1, x: 0, y: 0 };
+  Object.assign(state.img, { scale: 1, x: 0, y: 0 }); // на месте: к state.img привязаны ползунки
   app && app.requestDraw();
 }
 export const getImage = () => image;
@@ -353,14 +353,25 @@ function cloudRects(W, H, S, img, imgTop) {
   const base = S * 0.95 * c.scale;
   const cx0 = img ? (img.ob.x0 + img.ob.x1) / 2 : W / 2;
   const cy0 = img ? img.ob.y0 + (img.ob.y1 - img.ob.y0) * 0.35 : (imgTop + H) / 2;
+  // места для дополнительных облаков — внутри кадра; каждое новое встаёт туда, где дальше всего от уже стоящих
+  const SLOTS = [[0.8, 0.32], [0.2, 0.8], [0.82, 0.8], [0.18, 0.36], [0.85, 0.56], [0.15, 0.58]]; // по бокам: по центру их закрывают заголовок и фото
+  const centers = [[cx0, cy0]];
   for (let i = 0; i < c.count; i++) {
     const o = c.items[i] || { dx: 0, dy: 0, s: 1 }; // только чтение: запись — когда облако двигают
-    let w = base * (i ? 0.55 + r() * 0.3 : 1), h = w * (0.9 + r() * 0.25);
+    let w = base * (i ? 0.5 + r() * 0.25 : 1), h = w * (0.9 + r() * 0.25);
     if (c.mode === 'custom') h = w / (c.meshAspect || 1);
     w *= o.s; h *= o.s;
     let cx = cx0, cy = cy0;
-    const a = r() * Math.PI * 2, d1 = r(), d2 = r(), rot = (r() - 0.5) * 0.8;
-    if (i) { cx = cx0 + Math.cos(a) * S * (0.35 + d1 * 0.2); cy = cy0 + Math.sin(a) * S * (0.3 + d2 * 0.2); }
+    const jx = (r() - 0.5) * 0.06, jy = (r() - 0.5) * 0.06, rot = (r() - 0.5) * 0.8;
+    if (i) {
+      let best = null, bestD = -1;
+      for (const [sx, sy] of SLOTS) {
+        const px = sx * W, py = sy * H, d = Math.min(...centers.map(([qx, qy]) => Math.hypot(px - qx, py - qy)));
+        if (d > bestD) { bestD = d; best = [px, py]; }
+      }
+      cx = best[0] + jx * W; cy = best[1] + jy * H;
+      centers.push([cx, cy]);
+    }
     cx += (c.x + o.dx) * W; cy += (c.y + o.dy) * H;
     out.push({ x: cx - w / 2, y: cy - h / 2, w, h, rot: c.mode === 'custom' && i === 0 ? 0 : rot, seed: c.seed * 31 + i * 7, i });
   }
@@ -847,7 +858,7 @@ function buildProps() {
   }
   const sel = sels[0], l = L(sel.id);
   propsBox.append(el('div', { class: 'props-title' }, sel.id === 'cloud' ? `Облако ${(sel.sub || 0) + 1}` : l.name));
-  if (sel.id === 'image') add(slider('Масштаб', state.img, 'scale', 0.1, 4, 0.01, imgSlider), button('Сбросить положение', () => { state.img = { scale: 1, x: 0, y: 0 }; propsSync(); redraw(); }, 'ghost'),
+  if (sel.id === 'image') add(slider('Масштаб', state.img, 'scale', 0.1, 4, 0.01, imgSlider), button('Сбросить положение', () => { Object.assign(state.img, { scale: 1, x: 0, y: 0 }); propsSync(); redraw(); }, 'ghost'),
     isPost() ? hint('В посте фото двигается только по вертикали и не поднимается выше красной линии — низа шапки, заголовка и подзаголовка.') : null);
   else if (sel.id === 'cloud') {
     const o = cloudItem(sel.sub || 0);
@@ -915,11 +926,19 @@ export function buildPanel(root, appRef) {
         if (cc.mode === 'custom' && !cc.mesh) { cc.mode = 'auto'; syncAll(root); toast('Сначала нажмите «Отправить в макет» во вкладке «Облака»', 4000); }
         redraw();
       }),
-      slider('Количество', cc, 'count', 1, 3, 1, redraw),
+      slider('Количество', cc, 'count', 1, 6, 1, redraw),
+      row(button('+ Облако', () => addCloud(+1)), button('− Облако', () => addCloud(-1), 'ghost')),
       slider('Размер всех облаков', cc, 'scale', 0.3, 2.5, 0.01, redraw),
       slider('Мягкость', cc, 'soft', 0, 1, 0.01, redraw),
       slider('Сила hard light', cc, 'hard', 0, 1, 0.01, redraw, v => Math.round(v * 100) + '%'),
-      row(button('🎲 Другие облака', () => { cc.seed = Math.floor(Math.random() * 1e5); redraw(); }, 'primary'), button('Сбросить положение', () => { cc.x = 0; cc.y = 0; cc.items = []; propsSync(); redraw(); }, 'ghost')),
+      row(button('🎲 Другие облака', () => {
+        cc.seed = Math.floor(Math.random() * 1e5);
+        if (cc.mode === 'custom') { // форма из редактора облаков одна — для новых форм переходим на «Авто», облако из редактора сохраняется
+          cc.mode = 'auto'; syncAll(root);
+          toast('Источник — «Авто по направлению». Облако из редактора сохранено: вернуть — «Из редактора облаков»', 5000);
+        }
+        redraw();
+      }, 'primary'), button('Сбросить положение', () => { cc.x = 0; cc.y = 0; cc.items = []; propsSync(); redraw(); }, 'ghost')),
       hint('Облака не зависят от фото: двигаете фото — облака остаются на месте. Каждое облако выделяется на холсте (под фото — Alt+клик или в списке слоёв), тянется и масштабируется отдельно.'),
     ),
     section('Фон и шум',
@@ -936,6 +955,15 @@ export function buildPanel(root, appRef) {
 }
 
 export const refresh = () => refreshPanel();
+// Добавить или убрать облако; новое сразу выделено рамкой, чтобы было видно, где оно
+export function addCloud(d = 1) {
+  const c = state.cloud, n = clamp(c.count + d, 1, 6);
+  if (n === c.count) { toast(d > 0 ? 'Больше шести облаков не помещается' : 'Одно облако остаётся всегда', 2500); return; }
+  c.count = n; c.items.length = Math.min(c.items.length, n);
+  if (!vis('cloud')) { const l = L('cloud'); if (l) l.visible = true; }
+  sels = d > 0 ? [{ id: 'cloud', sub: n - 1 }] : sels.filter(x => x.id !== 'cloud' || (x.sub || 0) < n);
+  panelRoot && syncAll(panelRoot); refreshPanel(); app && app.requestDraw();
+}
 export const selection = () => sels.map(x => ({ ...x }));
 export const geometryNow = () => lastG && { barrier: lastG.barrier, img: lastG.img && { ...lastG.img.ob }, clouds: lastG.clouds.map(c => ({ x: c.x, y: c.y, w: c.w, h: c.h })), blocks: Object.fromEntries(Object.entries(lastG.blocks).map(([k, b]) => [k, b.box])), W: lastG.W, H: lastG.H };
 
@@ -956,8 +984,12 @@ export const module = {
   serialize: () => JSON.parse(JSON.stringify(state)),
   load(o) {
     o = migrate(o);
-    const { header, blueprint, noise, drag, ...rest } = o; void header; void blueprint; void noise; void drag;
-    Object.assign(state, rest, { img: { ...state.img, ...(o.img || {}) }, cloud: { ...state.cloud, ...(o.cloud || {}), items: (o.cloud && o.cloud.items) || [] } });
+    if (o.date === '17.01.2027') o = { ...o, date: FESTIVAL.date }; // дата фестиваля перенесена на 16.01.2027
+    const { header, blueprint, noise, drag, img, cloud, ...rest } = o; void header; void blueprint; void noise; void drag;
+    // img и cloud обновляем на месте: к этим объектам привязаны ползунки и кнопки панели
+    Object.assign(state, rest);
+    Object.assign(state.img, img || {});
+    Object.assign(state.cloud, cloud || {}, { items: (cloud && cloud.items) || [] });
     if (!state.layers.find(l => l.id === 'noise')) state.layers = BASE_LAYERS();
     sels = sels.filter(x => L(x.id)); refreshPanel(); app && app.requestDraw();
   },

@@ -225,6 +225,7 @@ window.EFIR = {
     get: () => JSON.parse(JSON.stringify(layout.state)),
     layers: () => layout.state.layers.map(l => ({ ...l })),
     addLayer: (type, opts) => layout.addLayer(type, opts),
+    addCloud: (d = 1) => layout.addCloud(d),
     removeLayer: id => layout.removeLayer(id),
     moveLayer: (id, dir) => layout.moveLayer(id, dir),
     select: (id, sub) => layout.selectLayer(id, sub),

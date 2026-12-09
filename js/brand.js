@@ -51,7 +51,7 @@ export const CLOUD_PALETTES = {
 
 export const SHAPES = { circle: 'Круг', square: 'Квадрат', triangle: 'Треугольник', blob: 'Пятно' };
 
-export const FESTIVAL = { place: 'Лицей НИУ ВШЭ', date: '17.01.2027' };
+export const FESTIVAL = { place: 'Лицей НИУ ВШЭ', date: '16.01.2027' };
 
 // Форматы макетов. 1x = базовый размер в px
 export const FORMATS = {

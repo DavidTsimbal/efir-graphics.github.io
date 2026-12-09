@@ -47,6 +47,7 @@ await EFIR.docs.batchPdf(['Мария Иванова | команда «Инер
 | `EFIR.layout.layers()` | список слоёв снизу вверх: `id, type, name, visible` и параметры |
 | `EFIR.layout.addLayer(type, opts)` | `'text'` `{content, x, y, w, size}` · `'dim'` `{a:[x,y], b:[x,y], label, dashed, ticks, flip, size}` · `'callout'` `{p:[x,y], tip:[x,y], text, size}`; координаты в долях холста |
 | `EFIR.layout.moveLayer(id, ±1)` / `removeLayer(id)` / `select(id)` | порядок, удаление (только добавленные слои), выделение |
+| `EFIR.layout.addCloud(+1 / -1)` | добавить или убрать облако (1–6); новое встаёт в свободное место кадра и выделяется |
 | `EFIR.layout.selection()` / `geometry()` / `grid(on)` | выделение; фактические рамки блоков, фото и граница фото в посте (`barrier`, пиксели просмотра); сетка на экране |
 | `EFIR.undo()` / `EFIR.redo()` | отмена и повтор на текущей вкладке (в постере — его собственная история) |
 
