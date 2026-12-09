@@ -356,10 +356,10 @@ function onKey(e) {
   if (e.code === 'Space' && !typing(e)) { spaceDown = e.type === 'keydown'; if (ui) ui.cv.style.cursor = spaceDown ? 'grab' : 'default'; if (spaceDown) e.preventDefault(); return; }
   if (e.type !== 'keydown' || typing(e)) return;
   const mod = e.ctrlKey || e.metaKey;
-  if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
-  if (mod && (e.key.toLowerCase() === 'y')) { e.preventDefault(); redo(); return; }
-  if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicate(); return; }
-  if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); sel = state.blocks.map(b => b.id); refreshPanel(); draw(); return; }
+  if (mod && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if (mod && e.code === 'KeyY') { e.preventDefault(); redo(); return; }
+  if (mod && e.code === 'KeyD') { e.preventDefault(); duplicate(); return; }
+  if (mod && e.code === 'KeyA') { e.preventDefault(); sel = state.blocks.map(b => b.id); refreshPanel(); draw(); return; }
   if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoomBy(1.25); return; }
   if (mod && e.key === '-') { e.preventDefault(); zoomBy(0.8); return; }
   if (mod && e.key === '0') { e.preventDefault(); fitWidth(); draw(); return; }
@@ -1080,6 +1080,7 @@ function scrollTo(b, behavior = 'smooth') {
 // ——— Модуль для app.js ———
 export const module = {
   id: 'poster', title: 'Постер', icon: '▤', customStage: true,
+  ownHistory: true, undo: () => undo(), redo: () => redo(), // своя история блоков; общая кнопка ↶ ↷ вызывает её
   get size() { const { w, h } = PAGE[state.orient]; return { w: Math.round(w * 2), h: Math.round(h * 2) }; },
   buildPanel, mount, unmount, draw: () => draw(), pointer: {},
   exportTarget: () => ({ name: () => slug(), size: () => ({ w: PAGE[state.orient].w * 6, h: PAGE[state.orient].h * 6 }), render: async scale => renderPng(150 * scale) }),

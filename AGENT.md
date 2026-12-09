@@ -47,6 +47,10 @@ await EFIR.docs.batchPdf(['Мария Иванова | команда «Инер
 | `EFIR.layout.layers()` | список слоёв снизу вверх: `id, type, name, visible` и параметры |
 | `EFIR.layout.addLayer(type, opts)` | `'text'` `{content, x, y, w, size}` · `'dim'` `{a:[x,y], b:[x,y], label, dashed, ticks, flip, size}` · `'callout'` `{p:[x,y], tip:[x,y], text, size}`; координаты в долях холста |
 | `EFIR.layout.moveLayer(id, ±1)` / `removeLayer(id)` / `select(id)` | порядок, удаление (только добавленные слои), выделение |
+| `EFIR.layout.selection()` / `geometry()` / `grid(on)` | выделение; фактические рамки блоков, фото и граница фото в посте (`barrier`, пиксели просмотра); сетка на экране |
+| `EFIR.undo()` / `EFIR.redo()` | отмена и повтор на текущей вкладке (в постере — его собственная история) |
+
+В постах (`format: 'insta'` и `'square'`) `dx`, `dy`, `size` у `header`, `title`, `subtitle` игнорируются, `img.x` всегда 0, а фото не поднимается выше низа шапки, заголовка и подзаголовка (в стиле «Карточка» — и основного текста); слишком крупное фото рисуется меньше. Снять ограничения: `EFIR.layout.set({ postLock: false })`.
 | `EFIR.pattern.set(opts)` | `w, h, cols, fit ('bleed'/'inside'), bg ('black'/'transparent'), source ('full'/'noise'/'image'), noiseScale, noiseThr, seed, imageThr, invert, tone, multiScale, depth, colorMode ('single'/'random'/'zones'/'image'), color, colors[], anim{type ('reveal-linear','reveal-chaos','flow-linear','flow-chaos','shimmer','blink-random','blink-zones','blink-wave'), dir, duration, density, speed, allDots}` |
 | `EFIR.pattern.setImage(src)` | перевести изображение в паттерн |
 | `EFIR.pattern.svg()` | SVG-строка текущего паттерна |
@@ -55,6 +59,7 @@ await EFIR.docs.batchPdf(['Мария Иванова | команда «Инер
 | `EFIR.cloud.getMesh()` / `setMesh(m)` | сетка облака: `{rows, cols, nodes:[{x,y,c:[r,g,b],a}]}`, где x и y заданы в долях 0..1 |
 | `EFIR.photo.load(src)` → `removeBackground()` → `toLayout()` | подготовка фото |
 | `EFIR.photo.set({exposure, contrast, highlights, shadows, saturation, temperature, expand, hardness, feather})` | цветокоррекция и маска |
+| `EFIR.photo.brush({tool, size, soft})` | инструмент правки маски: `'none'`, `'brush'` (вернуть), `'eraser'` (убрать); размер — для стороны 1000 px |
 | `EFIR.render(tab, scale)` | PNG текущей вкладки в виде dataURL (без скачивания) |
 | `EFIR.export(tab, {formats, scales})` | скачать файлы: `formats` из `png, jpg, svg, pdf`; `scales` из `'0.5','1','2','3','4'` |
 

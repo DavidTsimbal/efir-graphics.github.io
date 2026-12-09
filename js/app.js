@@ -10,7 +10,7 @@ import * as photo from './photo.js';
 import * as docs from './docs.js';
 import * as poster from './poster.js';
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 // ?mode=poster (или #poster) — режим лицеиста: только постер и обработка фото
 const STUDENT = /(^|[?&])mode=poster\b/.test(location.search) || location.hash === '#poster';
 const ALL = { layout: layout.module, docs: docs.module, poster: poster.module, pattern: pattern.module, cloud: mesh.module, photo: photo.module };
@@ -21,6 +21,7 @@ const app = {
   modules, current: STUDENT ? 'poster' : 'layout', design: { w: 1080, h: 1350 }, student: STUDENT,
   view: null, panels: {},
   requestDraw, setDesignSize, switchTab, save: null,
+  commit: () => histNow(), pushHistory: (id, entry) => histPush(id, entry), undo: () => undo(), redo: () => redo(),
 };
 
 // ——— Холст ———
@@ -30,7 +31,7 @@ function requestDraw() {
   requestAnimationFrame(() => {
     drawQueued = false;
     try { modules[app.current].draw(app.view); } catch (e) { console.error(e); }
-    saveSoon();
+    saveSoon(); histSoon();
   });
 }
 
@@ -53,7 +54,7 @@ function fitView() {
 
 function toDesign(e) {
   const r = app.view.getBoundingClientRect();
-  return { x: (e.clientX - r.left) / r.width * app.design.w, y: (e.clientY - r.top) / r.height * app.design.h };
+  return { x: (e.clientX - r.left) / r.width * app.design.w, y: (e.clientY - r.top) / r.height * app.design.h, shift: e.shiftKey, alt: e.altKey, mod: e.ctrlKey || e.metaKey };
 }
 
 function bindPointer() {
@@ -91,6 +92,74 @@ function bindPointer() {
   }, { passive: false });
 }
 
+// ——— История: Ctrl+Z / Ctrl+Shift+Z для вкладок без своей истории (у постера — своя) ———
+// Снимок вкладки = serialize() + «тяжёлые» ссылки (картинка, маска) из historyExtra(). Изменения ловим после отрисовки,
+// перетаскивание и серия правок ползунка сливаются в один шаг. Модуль может положить свой шаг: app.pushHistory(id, {undo, redo}).
+const HIST_MAX = 60, hist = {};
+let restoring = false, hTimer = null, hFirst = 0;
+const snapOf = id => { const m = modules[id]; return { json: JSON.stringify(m.serialize()), extra: m.historyExtra ? m.historyExtra() : null }; };
+const sameExtra = (a, b) => a === b || (!!a && !!b && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => a[k] === b[k]));
+function histInit() { for (const id of Object.keys(modules)) if (!modules[id].ownHistory) hist[id] = { undo: [], redo: [], last: snapOf(id) }; histButtons(); }
+function histCheck() {
+  if (restoring) return;
+  for (const [id, h] of Object.entries(hist)) {
+    let cur; try { cur = snapOf(id); } catch (e) { continue; }
+    if (cur.json === h.last.json && sameExtra(cur.extra, h.last.extra)) continue;
+    h.undo.push({ snap: true, before: h.last, after: cur }); if (h.undo.length > HIST_MAX) h.undo.shift();
+    h.redo = []; h.last = cur;
+  }
+  histButtons();
+}
+function histSoon() { // через 0,4 с после последнего изменения, но не реже раза в 1,5 с
+  if (restoring || !Object.keys(hist).length) return;
+  const now = performance.now(); if (!hTimer) hFirst = now;
+  clearTimeout(hTimer); hTimer = setTimeout(() => { hTimer = null; histCheck(); }, now - hFirst > 1500 ? 0 : 400);
+}
+function histNow() { clearTimeout(hTimer); hTimer = null; histCheck(); }
+function histPush(id, entry) {
+  const h = hist[id]; if (!h) return;
+  histNow(); h.undo.push(entry); if (h.undo.length > HIST_MAX) h.undo.shift(); h.redo = []; histButtons();
+}
+function applySnap(id, snap) {
+  const m = modules[id];
+  m.load(JSON.parse(snap.json));
+  if (m.restoreExtra) m.restoreExtra(snap.extra);
+  syncAll(app.panels[id]);
+  if (id === app.current && !m.customStage) { const s = m.size; setDesignSize(s.w, s.h); }
+}
+function step(back) {
+  const m = modules[app.current];
+  if (m.ownHistory) return back ? m.undo && m.undo() : m.redo && m.redo();
+  const h = hist[app.current]; if (!h) return;
+  histNow();
+  const e = (back ? h.undo : h.redo).pop();
+  if (!e) { toast(back ? 'Отменять больше нечего' : 'Повторять нечего', 1500); return; }
+  restoring = true;
+  try {
+    if (e.snap) applySnap(app.current, back ? e.before : e.after); else (back ? e.undo : e.redo)();
+    (back ? h.redo : h.undo).push(e);
+  } catch (err) { console.error(err); toast('Не получилось: ' + err.message); }
+  finally { h.last = snapOf(app.current); restoring = false; }
+  requestDraw(); histButtons();
+}
+const undo = () => step(true), redo = () => step(false);
+let undoBtn = null, redoBtn = null;
+function histButtons() {
+  if (!undoBtn) return;
+  const m = modules[app.current], h = hist[app.current];
+  undoBtn.disabled = !m.ownHistory && !(h && h.undo.length);
+  redoBtn.disabled = !m.ownHistory && !(h && h.redo.length);
+}
+function bindHistoryKeys() {
+  document.addEventListener('keydown', e => {
+    const t = e.target, typing = t && ((t.tagName === 'INPUT' && !/^(checkbox|radio|range|button|submit|color|file)$/.test(t.type)) || t.tagName === 'TEXTAREA' || t.isContentEditable); // у флажков и ползунков своей отмены нет
+    if (typing || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (modules[app.current].ownHistory) return; // постер ловит клавиши сам
+    if (e.code === 'KeyZ') { e.preventDefault(); step(!e.shiftKey); }
+    else if (e.code === 'KeyY') { e.preventDefault(); redo(); }
+  });
+}
+
 // ——— Вкладки ———
 function switchTab(id) {
   if (!modules[id]) return;
@@ -102,7 +171,7 @@ function switchTab(id) {
   if (next.customStage) next.mount(stage);
   document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === id));
   Object.entries(app.panels).forEach(([k, p]) => { p.hidden = k !== id; });
-  syncAll(app.panels[id]);
+  syncAll(app.panels[id]); histButtons();
   if (next.customStage) { next.draw(); document.getElementById('panel').scrollTop = 0; return; }
   const s = modules[id].size; setDesignSize(s.w, s.h);
   document.getElementById('panel').scrollTop = 0;
@@ -159,6 +228,9 @@ window.EFIR = {
     removeLayer: id => layout.removeLayer(id),
     moveLayer: (id, dir) => layout.moveLayer(id, dir),
     select: (id, sub) => layout.selectLayer(id, sub),
+    selection: () => layout.selection(),
+    geometry: () => layout.geometryNow(),
+    grid: on => layout.setGrid(on),
   },
   pattern: {
     set(opts) { const { anim, ...rest } = opts || {}; Object.assign(pattern.state, rest); if (anim) Object.assign(pattern.state.anim, anim); syncAll(app.panels.pattern); pattern.generate(); if (app.current === 'pattern') setDesignSize(pattern.state.w, pattern.state.h); return pattern.state; },
@@ -173,6 +245,7 @@ window.EFIR = {
     toLayout: () => mesh.sendToLayout(),
   },
   photo: {
+    brush: opts => { Object.assign(photo.brush, opts || {}); return { ...photo.brush }; },
     load: async (src, name) => { await photo.setSource(src, name); requestDraw(); },
     removeBackground: () => photo.removeBackground(),
     set(adj) { Object.assign(photo.state, adj); syncAll(app.panels.photo); requestDraw(); },
@@ -188,6 +261,7 @@ window.EFIR = {
   poster: poster.api,
   student: STUDENT,
   render: renderTab,
+  undo: () => undo(), redo: () => redo(),
   export: (id = app.current, opts = {}) => runExport(modules[id].exportTarget(), { ...exportSettings, ...opts }),
   help: () => 'См. AGENT.md в репозитории: EFIR.layout.set({...}), EFIR.export("layout", {formats:["png","pdf"], scales:["1","2"]})',
 };
@@ -205,7 +279,10 @@ async function boot() {
     tabs.append(el('button', { type: 'button', 'data-tab': id, onclick: () => switchTab(id) }, el('i', {}, m.icon), el('span', {}, m.title)));
     const p = el('div', { class: 'panel-tab', hidden: true }); panel.append(p); app.panels[id] = p;
   }
+  undoBtn = button('↶', undo, 'ghost sm hist'); undoBtn.title = 'Отменить (Ctrl+Z)';
+  redoBtn = button('↷', redo, 'ghost sm hist'); redoBtn.title = 'Повторить (Ctrl+Shift+Z)';
   document.getElementById('proj').append(
+    undoBtn, redoBtn,
     button('Сохранить', saveProjectFile, 'ghost sm'),
     button('Открыть', openProjectFile, 'ghost sm'),
     button('Сброс', () => { if (confirm('Сбросить все настройки?')) { localStorage.removeItem(STORE); location.reload(); } }, 'ghost sm'),
@@ -213,9 +290,10 @@ async function boot() {
   for (const [id, m] of Object.entries(modules)) m.buildPanel(app.panels[id], app);
   try { const saved = JSON.parse(localStorage.getItem(STORE) || 'null'); if (saved) loadAll(saved); } catch (e) { console.warn(e); }
   if (STUDENT) app.current = 'poster';
-  bindPointer();
+  bindPointer(); bindHistoryKeys();
   new ResizeObserver(() => { fitView(); requestDraw(); }).observe(document.getElementById('stage'));
   switchTab(app.current);
+  histInit();
   busy(false);
   document.body.classList.add('ready');
 }

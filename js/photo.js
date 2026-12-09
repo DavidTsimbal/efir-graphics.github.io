@@ -1,5 +1,6 @@
-// Подготовка фото: вырезание фона (нейросеть в браузере), цветокоррекция, настройка маски
-import { el, section, slider, segmented, button, hint, row, toast, busy } from './ui.js';
+// Подготовка фото: вырезание фона (нейросеть в браузере), цветокоррекция, настройка маски,
+// ручная правка маски кистью (вернуть) и ластиком (убрать); каждый штрих отменяется Ctrl+Z.
+import { el, section, slider, segmented, button, hint, row, toast, busy, syncAll } from './ui.js';
 import { clamp, smoothstep, makeCanvas, loadImage, pickFile, fileToDataURL, blurMask, raf } from './util.js';
 import { exportSection } from './exporter.js';
 
@@ -16,6 +17,9 @@ let maskFull = null;   // Float32Array маски на размере original
 let preview = null;    // {canvas, mask} уменьшенные для быстрого просмотра
 let cache = null, app, fileName = 'photo';
 const MAX_SIDE = /iPhone|iPad|Android/i.test(navigator.userAgent) ? 2400 : 3600;
+// инструмент правки маски — не часть проекта и не попадает в историю
+export const brush = { tool: 'none', size: 40, soft: 0.5 };
+let useMaskInput = null, toolCtl = null, panelRoot = null;
 const PREV_SIDE = 1100;
 
 export const hasImage = () => !!original;
@@ -185,9 +189,112 @@ function viewDraw(view) {
     const c = makeCanvas(preview.canvas.width, preview.canvas.height), x = c.getContext('2d'), id = x.createImageData(c.width, c.height);
     for (let i = 0, j = 0; i < id.data.length / 4; i++, j += 4) { const v = m ? m[i] * 255 : 255; id.data[j] = id.data[j + 1] = id.data[j + 2] = v; id.data[j + 3] = 255; }
     x.putImageData(id, 0, 0); ctx.drawImage(c, 0, 0, W, H);
+    drawCursor(ctx, W);
     return;
   }
+  if (brush.tool !== 'none' && preview.mask && state.useMask) { // «призрак» убранного — чтобы видеть, что вернуть кистью
+    ctx.globalAlpha = 0.28; ctx.drawImage(preview.canvas, 0, 0, W, H); ctx.globalAlpha = 1;
+  }
   ctx.drawImage(result(false), 0, 0, W, H);
+  drawCursor(ctx, W);
+}
+function drawCursor(ctx, W) {
+  if (brush.tool === 'none' || !cursor) return;
+  const k = W / preview.canvas.width, r = brushR() * preview.canvas.width / original.width * k;
+  const x = cursor.x * k, y = cursor.y * k;
+  ctx.save();
+  ctx.lineWidth = Math.max(1, W / 700); ctx.strokeStyle = '#000'; ctx.beginPath(); ctx.arc(x, y, r + ctx.lineWidth, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = brush.tool === 'brush' ? '#fff' : '#ff5c5c'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+  if (brush.soft > 0.05) { ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(x, y, r * (1 - brush.soft), 0, Math.PI * 2); ctx.stroke(); }
+  ctx.restore();
+}
+
+// ——— Кисть и ластик ———
+// Рисуем по маске в полном размере; для отмены сохраняем затронутые плитки 128×128 до и после штриха.
+const TILE = 128;
+let cursor = null, stroke = null;
+const brushR = () => Math.max(1, brush.size * Math.max(original.width, original.height) / 1000 / 2); // радиус в px исходника
+function ensureMask() {
+  if (maskFull) return;
+  maskFull = new Float32Array(original.width * original.height).fill(1); // маски ещё нет — всё видно, ластик убирает
+  preview.mask = new Float32Array(preview.canvas.width * preview.canvas.height).fill(1);
+}
+function backupTiles(x0, y0, x1, y1) {
+  const W = original.width, H = original.height, tw = Math.ceil(W / TILE);
+  for (let ty = Math.max(0, Math.floor(y0 / TILE)); ty <= Math.min(Math.ceil(H / TILE) - 1, Math.floor(y1 / TILE)); ty++)
+    for (let tx = Math.max(0, Math.floor(x0 / TILE)); tx <= Math.min(tw - 1, Math.floor(x1 / TILE)); tx++) {
+      const key = ty * tw + tx; if (stroke.tiles.has(key)) continue;
+      stroke.tiles.set(key, { tx, ty, before: readTile(tx, ty) });
+    }
+}
+function readTile(tx, ty) {
+  const W = original.width, H = original.height, x0 = tx * TILE, y0 = ty * TILE, w = Math.min(TILE, W - x0), h = Math.min(TILE, H - y0);
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) out.set(maskFull.subarray((y0 + y) * W + x0, (y0 + y) * W + x0 + w), y * w);
+  return out;
+}
+function writeTile(tx, ty, data) {
+  const W = original.width, H = original.height, x0 = tx * TILE, y0 = ty * TILE, w = Math.min(TILE, W - x0), h = Math.min(TILE, H - y0);
+  for (let y = 0; y < h; y++) maskFull.set(data.subarray(y * w, y * w + w), (y0 + y) * W + x0);
+}
+function dab(arr, w, h, cx, cy, r, add) {
+  const inner = r * (1 - brush.soft), x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(w - 1, Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(h - 1, Math.ceil(cy + r));
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy); if (d > r) continue;
+    const a = d <= inner ? 1 : smoothstep(r, inner, d), i = y * w + x;
+    arr[i] = add ? Math.max(arr[i], a) : Math.min(arr[i], 1 - a);
+  }
+}
+function paintTo(p) { // p — в пикселях просмотра (= размер превью)
+  const kx = original.width / preview.canvas.width, r = brushR(), add = brush.tool === 'brush';
+  const from = stroke.last || p, dist = Math.hypot(p.x - from.x, p.y - from.y) * kx, stepPx = Math.max(1, r * 0.25), n = Math.max(1, Math.ceil(dist / stepPx));
+  for (let i = stroke.last ? 1 : 0; i <= n; i++) {
+    const t = i / n, x = (from.x + (p.x - from.x) * t) * kx, y = (from.y + (p.y - from.y) * t) * kx;
+    backupTiles(x - r - 1, y - r - 1, x + r + 1, y + r + 1);
+    dab(maskFull, original.width, original.height, x, y, r, add);
+    dab(preview.mask, preview.canvas.width, preview.canvas.height, x / kx, y / kx, r / kx, add);
+  }
+  stroke.last = p; cache = null;
+}
+function endStroke() {
+  if (!stroke) return;
+  const tiles = [...stroke.tiles.values()].map(t => ({ ...t, after: readTile(t.tx, t.ty) }));
+  stroke = null;
+  makePreview(); // превью маски — точно из полной
+  if (!tiles.length) return;
+  const apply = key => () => { tiles.forEach(t => writeTile(t.tx, t.ty, t[key])); makePreview(); app.requestDraw(); };
+  app.pushHistory && app.pushHistory('photo', { undo: apply('before'), redo: apply('after') });
+}
+function setTool(t) {
+  brush.tool = t;
+  if (t !== 'none' && !state.useMask) { state.useMask = true; if (useMaskInput) useMaskInput.checked = true; }
+  if (toolCtl) toolCtl.sync();
+  if (app && app.view) app.view.style.cursor = t === 'none' ? 'default' : 'none';
+  app && app.requestDraw();
+}
+const pointer = {
+  down(p) {
+    if (brush.tool === 'none' || !original) return false;
+    ensureMask(); stroke = { tiles: new Map(), last: null }; cursor = p; paintTo(p); app.requestDraw(); return true;
+  },
+  move(p) { cursor = p; if (stroke) paintTo(p); if (brush.tool !== 'none') app.requestDraw(); },
+  up() { endStroke(); app.requestDraw(); },
+  leave() { cursor = null; if (brush.tool !== 'none') app.requestDraw(); },
+  wheel(p, dy) { // колесо — размер кисти
+    if (brush.tool === 'none') return false;
+    brush.size = clamp(Math.round(brush.size * Math.exp(-dy * 0.0012)), 2, 400); panelRoot && syncAll(panelRoot); cursor = p; app.requestDraw(); return true;
+  },
+};
+function onKey(e) {
+  if (!app || app.current !== 'photo' || !original) return;
+  const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable) || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === 'KeyB') setTool(brush.tool === 'brush' ? 'none' : 'brush');
+  else if (e.code === 'KeyE') setTool(brush.tool === 'eraser' ? 'none' : 'eraser');
+  else if (e.code === 'KeyX' && brush.tool !== 'none') setTool(brush.tool === 'brush' ? 'eraser' : 'brush');
+  else if (e.code === 'BracketLeft' || e.code === 'BracketRight') { brush.size = clamp(Math.round(brush.size * (e.code === 'BracketLeft' ? 0.85 : 1.18)), 2, 400); panelRoot && syncAll(panelRoot); app.requestDraw(); }
+  else if (e.key === 'Escape' && brush.tool !== 'none') setTool('none');
+  else return;
+  e.preventDefault();
 }
 
 const exportTarget = () => ({
@@ -222,7 +329,8 @@ function renderReturn() {
 }
 
 export function buildPanel(root, appRef) {
-  app = appRef;
+  app = appRef; panelRoot = root;
+  document.addEventListener('keydown', onKey);
   retBox = el('div', { class: 'return-bar', hidden: true });
   root.append(retBox);
   const redraw = () => { cache = null; app.requestDraw(); };
@@ -243,9 +351,13 @@ export function buildPanel(root, appRef) {
       row(button('Убрать однотонный фон', () => removePlainBackground())),
       slider('Допуск однотонного фона', state, 'tolerance', 0.02, 0.4, 0.01, null, v => Math.round(v * 100) + '%'),
       hint('Быстрый способ для предметных фото на белом или ровном фоне. Работает без интернета.'),
-      el('label', { class: 'ctl toggle' }, Object.assign(el('input', { type: 'checkbox', checked: true }), { onchange: e => { state.useMask = e.target.checked; redraw(); } }), el('span', {}, 'Применять маску')),
+      el('label', { class: 'ctl toggle' }, (useMaskInput = Object.assign(el('input', { type: 'checkbox', checked: true }), { onchange: e => { state.useMask = e.target.checked; redraw(); } })), el('span', {}, 'Применять маску')),
     ),
     section('Маска',
+      (toolCtl = segmented('Правка вручную', brush, 'tool', { none: 'Нет', brush: 'Кисть — вернуть', eraser: 'Ластик — убрать' }, () => setTool(brush.tool))),
+      slider('Размер кисти', brush, 'size', 2, 400, 1, () => app.requestDraw()),
+      slider('Мягкость края кисти', brush, 'soft', 0, 1, 0.01, () => app.requestDraw(), v => Math.round(v * 100) + '%'),
+      hint('Кисть возвращает то, что маска закрыла, ластик убирает лишнее. Убранное видно полупрозрачным. B — кисть, E — ластик, X — переключить, [ и ] или колесо — размер, Esc — выйти. Ctrl+Z отменяет штрих. Без вырезанного фона ластик работает по целому фото.'),
       slider('Расширение / сужение', state, 'expand', -30, 30, 1, redraw, v => (v > 0 ? '+' : '') + v),
       slider('Жёсткость края', state, 'hardness', 0, 1, 0.01, redraw, v => Math.round(v * 100) + '%'),
       slider('Растушёвка', state, 'feather', 0, 40, 1, redraw),
@@ -272,6 +384,13 @@ export function buildPanel(root, appRef) {
 export const module = {
   id: 'photo', title: 'Фото', icon: '◐',
   get size() { return original ? { w: preview.canvas.width, h: preview.canvas.height } : { w: 1080, h: 1350 }; },
-  buildPanel, draw: viewDraw, pointer: {}, exportTarget, setSource, setReturn,
-  serialize: () => ({ ...state }), load: o => Object.assign(state, o),
+  buildPanel, draw: viewDraw, pointer, exportTarget, setSource, setReturn,
+  serialize: () => ({ ...state }), load: o => { Object.assign(state, o); if (useMaskInput) useMaskInput.checked = state.useMask; cache = null; },
+  // для общей отмены: исходник и маска не входят в serialize — храним ссылки (штрихи кисти — отдельными шагами)
+  historyExtra: () => ({ original, maskFull }),
+  restoreExtra(x) {
+    if (!x || stroke) return;
+    if (x.original === original && x.maskFull === maskFull) return;
+    original = x.original; maskFull = x.maskFull; if (original) makePreview(); else preview = null;
+  },
 };

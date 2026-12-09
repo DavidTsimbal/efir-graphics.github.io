@@ -242,3 +242,7 @@ math-field.fe-mf:focus-within { outline: none; }
   math-field.fe-mf { font-size: 26px; }
   .fe-tools { max-height: 120px; overflow: auto; }
 }
+
+/* Отмена / повтор в шапке */
+.proj .hist { min-width: 34px; font-size: 16px; padding-left: 8px; padding-right: 8px; }
+.proj .hist:disabled { opacity: .3; cursor: default; }

@@ -1,6 +1,9 @@
 // Макеты по шаблону: на вход текст и (опционально) главное изображение.
 // Макет состоит из слоёв: порядок и видимость меняются в панели «Слои».
 // Любой блок можно выделить на холсте, перетащить и масштабировать (ручка, колесо, два пальца).
+// Shift+клик — несколько объектов; Shift при перетаскивании — строго по горизонтали или вертикали; Alt+клик — объект ниже.
+// В постах (Instagram, квадрат) шапка, заголовок и подзаголовок стоят по шаблону, а фото двигается только по вертикали
+// и не поднимается до уровня текста.
 import { LOGO, FORMATS, DIRECTIONS, FESTIVAL } from './brand.js';
 import { el, section, slider, select, segmented, toggle, text, button, hint, row, toast, busy, syncAll } from './ui.js';
 import { rng, makeCanvas, loadImage, pickFile, fileToDataURL, noiseCanvas, esc, clamp } from './util.js';
@@ -24,6 +27,11 @@ const BASE_LAYERS = () => [
 const TYPE_ICON = { bg: '#', cloud: '☁', cloudHL: '☁', image: '▨', blueprint: '⊢', header: '⁘', title: 'T', subtitle: 't', details: '¶', text: '¶', dim: '↕', callout: '↘', noise: '░' };
 const MOVABLE = new Set(['cloud', 'cloudHL', 'image', 'title', 'subtitle', 'details', 'text', 'dim', 'callout']);
 const REMOVABLE = new Set(['text', 'dim', 'callout']);
+const POSTS = new Set(['insta', 'square']);           // форматы постов — с ограничениями шаблона
+const LOCKED = new Set(['header', 'title', 'subtitle']);
+const isPost = () => POSTS.has(state.format) && state.postLock !== false; // ограничения можно снять в «Продвинутых настройках»
+const locked = id => isPost() && LOCKED.has(id);
+const canMove = l => !!l && MOVABLE.has(l.type) && !locked(l.id);
 
 export const state = {
   format: 'insta', style: 'headline', direction: 'phys',
@@ -32,13 +40,17 @@ export const state = {
   img: { scale: 1, x: 0, y: 0 },
   cloud: { mode: 'auto', mesh: null, meshAspect: 1, count: 1, seed: 11, scale: 1, x: 0, y: 0, soft: 0.35, hard: 0.6, items: [] },
   bg: 'grid', bgOpacity: 0.22, bgFade: true, noiseOpacity: 0.125,
+  postLock: true, // ограничения шаблона поста
   layers: BASE_LAYERS(),
   nextId: 1,
 };
 
 let image = null, imageBox = null; // канвас изображения и bbox непрозрачной части (доли)
 let app, lyceumImg = null, lyceumSVG = '';
-let sel = null;          // { id, sub } — выделенный слой (sub — номер облака)
+let sels = [];           // выделение: [{ id, sub }] (sub — номер облака)
+const same = (a, b) => !!a && !!b && a.id === b.id && (a.sub || 0) === (b.sub || 0);
+const isSel = h => sels.some(s => same(s, h));
+let showGrid = (() => { try { return localStorage.getItem('efir-layout-grid') === '1'; } catch { return false; } })();
 let lastG = null;        // последняя геометрия просмотра (для попаданий)
 const measure = makeCanvas(10, 10).getContext('2d');
 const L = id => state.layers.find(l => l.id === id);
@@ -59,7 +71,7 @@ export async function setImage(src) {
   app && app.requestDraw();
 }
 export const getImage = () => image;
-export const clearImage = () => { image = null; imageBox = null; if (sel && sel.id === 'image') sel = null; app && app.requestDraw(); };
+export const clearImage = () => { image = null; imageBox = null; sels = sels.filter(x => x.id !== 'image'); app && app.requestDraw(); };
 
 // Облако из редактора облаков → макет
 export function setCloudMesh(mesh, aspect = 1, softness) {
@@ -158,7 +170,7 @@ function geometry(W, H) {
   const s = state, S = Math.min(W, H), m = S * 0.05, wide = W > H * 1.2;
   const blocks = {}; // id -> { items, box, handles? }
   const put = (id, items, extra = {}) => {
-    const l = L(id); if (l && (l.dx || l.dy)) shift(items, l.dx * W, l.dy * H);
+    const l = L(id); if (l && (l.dx || l.dy) && !locked(id)) shift(items, l.dx * W, l.dy * H);
     blocks[id] = { items, box: unionBox(items, S * 0.008), ...extra };
   };
   let y = m;
@@ -174,7 +186,7 @@ function geometry(W, H) {
   }
   const textW0 = wide ? W * 0.5 - m : W - 2 * m, tx = m;
   let imgTop;
-  const kT = (L('title') || {}).size || 1, kS = (L('subtitle') || {}).size || 1, kD = (L('details') || {}).size || 1;
+  const kT = locked('title') ? 1 : (L('title') || {}).size || 1, kS = locked('subtitle') ? 1 : (L('subtitle') || {}).size || 1, kD = (L('details') || {}).size || 1;
   if (s.style === 'headline') {
     const lines = s.title.toUpperCase().split('\n').filter(l => l.trim());
     if (lines.length && vis('title')) {
@@ -214,15 +226,34 @@ function geometry(W, H) {
   }
 
   // изображение
-  let img = null;
+  let img = null, imgBase = null, imgEff = null, barrier = 0;
   if (image && vis('image')) {
     const box = wide ? { x: W * 0.48, y: imgTop, w: W * 0.52, h: H - imgTop } : { x: 0, y: imgTop, w: W, h: H - imgTop };
     const ob = imageBox, ow = (ob.x1 - ob.x0) * image.width, oh = (ob.y1 - ob.y0) * image.height;
-    const k = Math.min(Math.max(box.h, H * 0.3) * 0.98 / oh, box.w * 0.92 / ow) * s.img.scale;
-    const iw = image.width * k, ih = image.height * k;
-    const cx = box.x + box.w / 2 + s.img.x * W, bottom = H + s.img.y * H;
-    const x = cx - (ob.x0 + ob.x1) / 2 * iw, yy = bottom - ob.y1 * ih;
-    img = { x, y: yy, w: iw, h: ih, ob: { x0: x + ob.x0 * iw, y0: yy + ob.y0 * ih, x1: x + ob.x1 * iw, y1: yy + ob.y1 * ih }, box };
+    const k0 = Math.min(Math.max(box.h, H * 0.3) * 0.98 / oh, box.w * 0.92 / ow);
+    const place = (sc, sx, sy) => {
+      const k = k0 * sc, iw = image.width * k, ih = image.height * k;
+      const cx = box.x + box.w / 2 + sx * W, bottom = H + sy * H;
+      const x = cx - (ob.x0 + ob.x1) / 2 * iw, yy = bottom - ob.y1 * ih;
+      return { x, y: yy, w: iw, h: ih, ob: { x0: x + ob.x0 * iw, y0: yy + ob.y0 * ih, x1: x + ob.x1 * iw, y1: yy + ob.y1 * ih }, box };
+    };
+    let sc = s.img.scale, sx = s.img.x, sy = s.img.y;
+    if (isPost()) {
+      // фото — только по вертикали и ниже текста: верх объекта не выше низа шапки, заголовка, подзаголовка
+      // (в «Карточке» — и основного текста на его месте по шаблону); вставки и сноски не считаются
+      sx = 0;
+      for (const id of ['header', 'title', 'subtitle', ...(s.style === 'card' ? ['details'] : [])]) {
+        const b = blocks[id]; if (!b || !b.box) continue;
+        const l = L(id); barrier = Math.max(barrier, b.box[3] - (id === 'details' && l ? (l.dy || 0) * H : 0));
+      }
+      if (barrier) barrier += S * 0.012;
+      const unit = oh * k0 / H, bF = barrier / H, yMin = c => bF + unit * c - 1;
+      if (sy < yMin(sc)) { if (sy < 0) sy = Math.min(0, yMin(sc)); if (sy < yMin(sc)) sc = Math.max(0.05, (1 + sy - bF) / unit); }
+      sy = Math.min(sy, unit * sc - 0.05); // хоть что-то от фото остаётся в кадре
+      imgEff = { scale: sc, x: 0, y: sy, unit, bF };
+    }
+    img = place(sc, sx, sy);
+    imgBase = place(1, 0, 0); // облака стоят относительно места фото по шаблону и не ездят вместе с ним
     blocks.image = { items: [], box: [img.ob.x0, img.ob.y0, img.ob.x1, img.ob.y1] };
   }
   const bp = vis('blueprint') && img;
@@ -257,7 +288,7 @@ function geometry(W, H) {
   }
 
   // облака
-  const clouds = cloudRects(W, H, S, img, imgTop);
+  const clouds = cloudRects(W, H, S, imgBase, imgTop);
   if (clouds.length) blocks.cloud = { items: [], box: null, clouds };
 
   // дополнительные слои: текст, измерительные стрелки, сноски
@@ -269,7 +300,7 @@ function geometry(W, H) {
     } else if (l.type === 'dim') blocks[l.id] = dimItems(l, W, H, S);
     else if (l.type === 'callout') blocks[l.id] = calloutItems(l, W, H, S);
   }
-  return { W, H, S, m, blocks, img, clouds, wide };
+  return { W, H, S, m, blocks, img, clouds, wide, imgEff, barrier };
 }
 
 // Выноска: полка под текстом + наклонная линия к стрелке
@@ -323,7 +354,7 @@ function cloudRects(W, H, S, img, imgTop) {
   const cx0 = img ? (img.ob.x0 + img.ob.x1) / 2 : W / 2;
   const cy0 = img ? img.ob.y0 + (img.ob.y1 - img.ob.y0) * 0.35 : (imgTop + H) / 2;
   for (let i = 0; i < c.count; i++) {
-    const o = cloudItem(i);
+    const o = c.items[i] || { dx: 0, dy: 0, s: 1 }; // только чтение: запись — когда облако двигают
     let w = base * (i ? 0.55 + r() * 0.3 : 1), h = w * (0.9 + r() * 0.25);
     if (c.mode === 'custom') h = w / (c.meshAspect || 1);
     w *= o.s; h *= o.s;
@@ -420,6 +451,7 @@ export function render(ctx, W, H, { overlay = false } = {}) {
       default: if (g.blocks[l.id]) drawItems(ctx, g.blocks[l.id].items);
     }
   }
+  if (overlay && showGrid) drawGrid(ctx, g);
   if (overlay) drawSelection(ctx, g);
   ctx.restore();
   return g;
@@ -447,17 +479,33 @@ function drawItems(ctx, items) {
   }
 }
 
+// ——— Сетка (только на экране, в экспорт не попадает) ———
+function drawGrid(ctx, g) {
+  const { W, H, m } = g, cols = g.wide ? 12 : 6, gut = m * 0.5, cw = (W - 2 * m - gut * (cols - 1)) / cols, u = Math.max(1, W / 1080);
+  ctx.save();
+  ctx.fillStyle = 'rgba(74,246,255,.07)';
+  for (let i = 0; i < cols; i++) ctx.fillRect(m + i * (cw + gut), 0, cw, H);
+  ctx.strokeStyle = 'rgba(74,246,255,.35)'; ctx.lineWidth = u;
+  ctx.beginPath();
+  for (let y = m; y <= H - m + 0.5; y += cw + gut) { ctx.moveTo(m, y); ctx.lineTo(W - m, y); }
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(74,246,255,.8)'; ctx.strokeRect(m, m, W - 2 * m, H - 2 * m);
+  ctx.setLineDash([6 * u, 6 * u]); ctx.beginPath(); ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, H); ctx.moveTo(0, H / 2); ctx.lineTo(W, H / 2); ctx.stroke();
+  ctx.restore();
+}
+
 // ——— Выделение ———
-function selBox(g) {
-  if (!sel) return null;
-  if (sel.id === 'cloud' || sel.id === 'cloudHL') { const c = g.clouds[sel.sub || 0]; return c && [c.x, c.y, c.x + c.w, c.y + c.h]; }
-  const b = g.blocks[sel.id]; return b && b.box;
+function selBoxOf(g, s) {
+  if (!s) return null;
+  if (s.id === 'cloud' || s.id === 'cloudHL') { const c = g.clouds[s.sub || 0]; return c && [c.x, c.y, c.x + c.w, c.y + c.h]; }
+  const b = g.blocks[s.id]; return b && b.box;
 }
 function selHandles(g) {
   const out = {};
-  const box = selBox(g);
+  if (sels.length !== 1) return out; // у группы ручек нет: тянуть, колесо, два пальца
+  const s = sels[0], box = selBoxOf(g, s);
   if (!box) return out;
-  const l = L(sel.id === 'cloudHL' ? 'cloud' : sel.id);
+  const l = L(s.id === 'cloudHL' ? 'cloud' : s.id);
   if (!l) return out;
   if (l.type === 'dim') Object.assign(out, g.blocks[l.id].handles);
   else if (l.type === 'callout') out.tip = g.blocks[l.id].handles.tip;
@@ -465,11 +513,15 @@ function selHandles(g) {
   return out;
 }
 function drawSelection(ctx, g) {
-  const box = selBox(g); if (!box) return;
+  if (!sels.length) return;
   const u = Math.max(1, g.W / 700);
   ctx.save();
+  if (g.barrier && isSel({ id: 'image' })) { // граница, выше которой фото в посте не поднимается
+    ctx.strokeStyle = 'rgba(255,92,92,.9)'; ctx.lineWidth = 1.5 * u; ctx.setLineDash([10 * u, 6 * u]);
+    ctx.beginPath(); ctx.moveTo(0, g.barrier); ctx.lineTo(g.W, g.barrier); ctx.stroke();
+  }
   ctx.strokeStyle = '#3d7bff'; ctx.lineWidth = 1.5 * u; ctx.setLineDash([6 * u, 4 * u]);
-  ctx.strokeRect(box[0], box[1], box[2] - box[0], box[3] - box[1]);
+  for (const s of sels) { const box = selBoxOf(g, s); if (box) ctx.strokeRect(box[0], box[1], box[2] - box[0], box[3] - box[1]); }
   ctx.setLineDash([]);
   for (const [k, [x, y]] of Object.entries(selHandles(g))) {
     const r = 7 * u;
@@ -550,101 +602,161 @@ function viewDraw(view) {
   viewK = view.width / F.w;
   lastG = render(view.getContext('2d'), view.width, view.height, { overlay: true });
 }
+// Пост: фото упирается в текст. Перед жестом берём его фактическое место, во время жеста — не пускаем за границу.
+function normImg() {
+  const e = lastG && lastG.imgEff; if (!e) return;
+  state.img.scale = e.scale; state.img.y = e.y; state.img.x = 0;
+}
+function clampImg() {
+  const e = lastG && lastG.imgEff; if (!e || !isPost()) return;
+  const im = state.img; im.x = 0;
+  im.scale = Math.min(im.scale, Math.max(0.05, (1 + Math.max(im.y, 0) - e.bF) / e.unit)); // крупнее — только если фото опущено
+  im.y = clamp(im.y, e.bF + e.unit * im.scale - 1, e.unit * im.scale - 0.05);
+}
 const toV = p => ({ x: p.x * viewK, y: p.y * viewK });
 const inBox = (p, b, pad = 0) => b && p.x >= b[0] - pad && p.x <= b[2] + pad && p.y >= b[1] - pad && p.y <= b[3] + pad;
 
-function hitTest(p) {
-  const g = lastG; if (!g) return null;
+function hitAll(p) { // все объекты под точкой, сверху вниз
+  const g = lastG, out = []; if (!g) return out;
   for (let i = state.layers.length - 1; i >= 0; i--) {
     const l = state.layers[i];
     // hard light — эффект поверх изображения: клик по нему выбирает изображение, облако — из-под него или из списка
-    if (!l.visible || !MOVABLE.has(l.type) || l.type === 'cloudHL') continue;
+    if (!l.visible || !canMove(l) || l.type === 'cloudHL') continue;
     if (l.type === 'cloud') {
-      for (let k = g.clouds.length - 1; k >= 0; k--) { const c = g.clouds[k]; if (inBox(p, [c.x + c.w * 0.15, c.y + c.h * 0.15, c.x + c.w * 0.85, c.y + c.h * 0.85])) return { id: 'cloud', sub: k }; }
+      for (let k = g.clouds.length - 1; k >= 0; k--) { const c = g.clouds[k]; if (inBox(p, [c.x + c.w * 0.15, c.y + c.h * 0.15, c.x + c.w * 0.85, c.y + c.h * 0.85])) out.push({ id: 'cloud', sub: k }); }
       continue;
     }
-    const b = g.blocks[l.id]; if (b && inBox(p, b.box)) return { id: l.id };
+    const b = g.blocks[l.id]; if (b && inBox(p, b.box)) out.push({ id: l.id });
   }
-  return null;
+  return out;
 }
+const hitTest = p => hitAll(p)[0] || null;
 
-// Текущий масштаб и смещение выделенного объекта (для перетаскивания и масштаба)
-function snapshot() {
-  const l = sel && L(sel.id); if (!l) return null;
-  if (sel.id === 'image') return { ...state.img };
-  if (sel.id === 'cloud') return { ...cloudItem(sel.sub || 0) };
+// Текущий масштаб и смещение объекта (для перетаскивания и масштаба)
+function snapshotOf(s) {
+  const l = s && L(s.id); if (!l) return null;
+  if (s.id === 'image') { normImg(); return { ...state.img }; }
+  if (s.id === 'cloud') return { ...cloudItem(s.sub || 0) };
   if (l.type === 'text') return { x: l.x, y: l.y, size: l.size };
   if (l.type === 'dim') return { a: [...l.a], b: [...l.b], size: l.size || 1 };
   if (l.type === 'callout') return { p: [...l.p], tip: [...l.tip], size: l.size || 1 };
   return { dx: l.dx || 0, dy: l.dy || 0, size: l.size || 1 };
 }
-function applyMove(s0, dx, dy) { // dx, dy — доли ширины и высоты
-  const l = L(sel.id);
-  if (sel.id === 'image') { state.img.x = s0.x + dx; state.img.y = s0.y + dy; }
-  else if (sel.id === 'cloud') { const o = cloudItem(sel.sub || 0); o.dx = s0.dx + dx; o.dy = s0.dy + dy; }
+function applyMove(s, s0, dx, dy) { // dx, dy — доли ширины и высоты
+  const l = L(s.id); if (!l || !s0 || locked(s.id)) return;
+  if (s.id === 'image') { state.img.x = isPost() ? 0 : s0.x + dx; state.img.y = s0.y + dy; clampImg(); }
+  else if (s.id === 'cloud') { const o = cloudItem(s.sub || 0); o.dx = s0.dx + dx; o.dy = s0.dy + dy; }
   else if (l.type === 'text') { l.x = s0.x + dx; l.y = s0.y + dy; }
   else if (l.type === 'dim') { l.a = [s0.a[0] + dx, s0.a[1] + dy]; l.b = [s0.b[0] + dx, s0.b[1] + dy]; }
   else if (l.type === 'callout') { l.p = [s0.p[0] + dx, s0.p[1] + dy]; l.tip = [s0.tip[0] + dx, s0.tip[1] + dy]; }
   else { l.dx = s0.dx + dx; l.dy = s0.dy + dy; }
 }
-function applyScale(s0, k) {
-  const l = L(sel.id);
-  if (sel.id === 'image') state.img.scale = clamp(s0.scale * k, 0.1, 6);
-  else if (sel.id === 'cloud') cloudItem(sel.sub || 0).s = clamp(s0.s * k, 0.1, 6);
-  else if (l) l.size = clamp(s0.size * k, 0.2, 5);
-  propsSync();
+function applyScale(s, s0, k) {
+  const l = L(s.id); if (!l || !s0 || locked(s.id)) return;
+  if (s.id === 'image') { state.img.scale = clamp(s0.scale * k, 0.1, 6); clampImg(); }
+  else if (s.id === 'cloud') cloudItem(s.sub || 0).s = clamp(s0.s * k, 0.1, 6);
+  else l.size = clamp(s0.size * k, 0.2, 5);
 }
+const scaleAll = (snaps, k) => { sels.forEach((s, i) => applyScale(s, snaps[i], k)); propsSync(); };
 
 let drag = null, pinch0 = null;
 const pointer = {
   down(p) {
     const F = FORMATS[state.format], vp = toV(p), tol = 16 * Math.max(1, lastG ? lastG.W / 700 : 1);
     // ручки выделенного объекта
-    if (sel && lastG) {
+    if (sels.length === 1 && lastG) {
       for (const [k, h] of Object.entries(selHandles(lastG))) {
         if (Math.hypot(h[0] - vp.x, h[1] - vp.y) <= tol) {
-          const box = selBox(lastG);
-          drag = { kind: k, p, s0: snapshot(), c: [(box[0] + box[2]) / 2 / viewK, (box[1] + box[3]) / 2 / viewK], F };
+          const box = selBoxOf(lastG, sels[0]);
+          drag = { kind: k, p, s0: snapshotOf(sels[0]), c: [(box[0] + box[2]) / 2 / viewK, (box[1] + box[3]) / 2 / viewK], F };
           return true;
         }
       }
     }
-    const hit = hitTest(vp);
-    const changed = JSON.stringify(hit) !== JSON.stringify(sel);
-    sel = hit;
-    if (changed) refreshPanel();
-    drag = sel ? { kind: 'move', p, s0: snapshot(), F } : null;
+    const hits = hitAll(vp);
+    let hit = hits[0] || null;
+    if (p.alt && hits.length > 1) { const i = hits.findIndex(h => isSel(h)); hit = hits[(i + 1) % hits.length]; } // Alt+клик — объект ниже
+    let toggleOff = null;
+    if (p.shift || p.mod) { // Shift+клик — добавить в выделение или убрать (убираем на отпускании, если не тянули)
+      if (hit && isSel(hit)) toggleOff = hit;
+      else if (hit) sels.push(hit);
+    } else if (!hit) sels = [];
+    else if (!isSel(hit) || p.alt) sels = [hit];
+    refreshPanel();
+    drag = hit && isSel(hit) ? { kind: 'move', p, F, snaps: sels.map(snapshotOf), toggleOff, moved: false } : null;
     app.requestDraw();
     return true;
   },
   move(p) {
     if (!drag) {
-      if (lastG && app.view) { const h = hitTest(toV(p)); app.view.style.cursor = h ? 'move' : 'default'; }
+      if (lastG && app.view) { const h = hitTest(toV(p)); app.view.style.cursor = h ? (h.id === 'image' && isPost() ? 'ns-resize' : 'move') : 'default'; }
       return;
     }
-    const { F, s0 } = drag, l = L(sel.id);
-    if (drag.kind === 'move') applyMove(s0, (p.x - drag.p.x) / F.w, (p.y - drag.p.y) / F.h);
-    else if (drag.kind === 'scale') {
+    const { F } = drag, l = sels[0] && L(sels[0].id);
+    if (drag.kind === 'move') {
+      let dx = p.x - drag.p.x, dy = p.y - drag.p.y;
+      if (Math.hypot(dx, dy) > 2) drag.moved = true;
+      if (p.shift) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } // строго по горизонтали или вертикали
+      sels.forEach((s, i) => applyMove(s, drag.snaps[i], dx / F.w, dy / F.h));
+    } else if (drag.kind === 'scale') {
       const d0 = Math.hypot(drag.p.x - drag.c[0], drag.p.y - drag.c[1]) || 1, d1 = Math.hypot(p.x - drag.c[0], p.y - drag.c[1]);
-      applyScale(s0, d1 / d0);
-    } else if (drag.kind === 'a' || drag.kind === 'b') l[drag.kind] = [p.x / F.w, p.y / F.h];
-    else if (drag.kind === 'tip') l.tip = [p.x / F.w, p.y / F.h];
+      applyScale(sels[0], drag.s0, d1 / d0); propsSync();
+    } else if (drag.kind === 'a' || drag.kind === 'b') {
+      let q = [p.x / F.w, p.y / F.h];
+      if (p.shift) { // стрелка строго горизонтальная или вертикальная
+        const o = l[drag.kind === 'a' ? 'b' : 'a'];
+        if (Math.abs(p.x - o[0] * F.w) > Math.abs(p.y - o[1] * F.h)) q[1] = o[1]; else q[0] = o[0];
+      }
+      l[drag.kind] = q;
+    } else if (drag.kind === 'tip') {
+      let q = [p.x / F.w, p.y / F.h];
+      if (p.shift) { const o = drag.s0.tip; if (Math.abs(q[0] - o[0]) * F.w > Math.abs(q[1] - o[1]) * F.h) q[1] = o[1]; else q[0] = o[0]; }
+      l.tip = q;
+    }
     app.requestDraw();
   },
-  up() { drag = null; app.save && app.save(); },
+  up() {
+    if (drag && drag.toggleOff && !drag.moved) { sels = sels.filter(s => !same(s, drag.toggleOff)); refreshPanel(); app.requestDraw(); }
+    drag = null; app.save && app.save(); app.commit && app.commit();
+  },
   leave() { if (app.view) app.view.style.cursor = 'default'; },
   wheel(p, dy) {
-    if (!sel) return false;
-    applyScale(snapshot(), Math.exp(-dy * 0.0015)); app.requestDraw(); return true;
+    if (!sels.length) return false;
+    scaleAll(sels.map(snapshotOf), Math.exp(-dy * 0.0015)); app.requestDraw(); return true;
   },
   pinch(ratio, phase) {
-    if (!sel) return false;
-    if (phase === 'start') { pinch0 = snapshot(); drag = null; return true; }
-    if (pinch0) { applyScale(pinch0, ratio); app.requestDraw(); }
-    if (phase === 'end') pinch0 = null;
+    if (!sels.length) return false;
+    if (phase === 'start') { pinch0 = sels.map(snapshotOf); drag = null; return true; }
+    if (pinch0) { scaleAll(pinch0, ratio); app.requestDraw(); }
+    if (phase === 'end') { pinch0 = null; app.commit && app.commit(); }
     return true;
   },
 };
+
+// Клавиши макета: Esc — снять выделение, Delete — удалить вставку, стрелки — сдвиг (с Shift — крупнее), Ctrl+A — всё, Ctrl+' — сетка
+function onKey(e) {
+  if (!app || app.current !== 'layout') return;
+  const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.code === 'Quote') { e.preventDefault(); setGrid(!showGrid); return; }
+  if (mod && e.code === 'KeyA') { e.preventDefault(); sels = state.layers.filter(l => l.visible && canMove(l) && l.type !== 'cloudHL' && l.type !== 'cloud' && lastG && lastG.blocks[l.id]).map(l => ({ id: l.id })); refreshPanel(); app.requestDraw(); return; }
+  if (e.key === 'Escape' && sels.length) { sels = []; refreshPanel(); app.requestDraw(); return; }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && sels.length) {
+    const rm = sels.filter(s => { const l = L(s.id); return l && REMOVABLE.has(l.type); });
+    if (rm.length) { e.preventDefault(); rm.forEach(s => removeLayer(s.id)); }
+    return;
+  }
+  const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (arrows[e.key] && sels.length) {
+    e.preventDefault(); const F = FORMATS[state.format], st = e.shiftKey ? 10 : 1, [ax, ay] = arrows[e.key];
+    sels.forEach(s => applyMove(s, snapshotOf(s), ax * st / F.w, ay * st / F.h));
+    app.requestDraw();
+  }
+}
+export function setGrid(on) {
+  showGrid = !!on; try { localStorage.setItem('efir-layout-grid', showGrid ? '1' : '0'); } catch { /* приватный режим */ }
+  if (gridCtl) gridCtl.sync(); app && app.requestDraw();
+}
 
 const exportTarget = () => {
   const F = FORMATS[state.format];
@@ -668,14 +780,14 @@ export function addLayer(type, opts = {}) {
   const l = { id: `${type}${n}`, type, visible: true, ...presets[type], ...opts };
   const noiseIdx = state.layers.findIndex(x => x.type === 'noise');
   state.layers.splice(noiseIdx >= 0 ? noiseIdx : state.layers.length, 0, l);
-  sel = { id: l.id };
+  sels = [{ id: l.id }];
   refreshPanel(); app && app.requestDraw();
   return l;
 }
 export function removeLayer(id) {
   const i = state.layers.findIndex(l => l.id === id);
   if (i < 0 || !REMOVABLE.has(state.layers[i].type)) return false;
-  state.layers.splice(i, 1); if (sel && sel.id === id) sel = null;
+  state.layers.splice(i, 1); sels = sels.filter(x => x.id !== id);
   refreshPanel(); app && app.requestDraw(); return true;
 }
 export function moveLayer(id, dir) { // dir: +1 выше, -1 ниже
@@ -684,14 +796,19 @@ export function moveLayer(id, dir) { // dir: +1 выше, -1 ниже
   [state.layers[i], state.layers[j]] = [state.layers[j], state.layers[i]];
   refreshPanel(); app && app.requestDraw();
 }
-export function selectLayer(id, sub = 0) {
-  const l = L(id); sel = l && MOVABLE.has(l.type) ? { id: l.type === 'cloudHL' ? 'cloud' : id, sub } : null;
+export function selectLayer(id, sub = 0, add = false) {
+  const l = L(id);
+  if (l && locked(id)) { toast('В постах шапка, заголовок и подзаголовок стоят по шаблону. Снять ограничения — «Продвинутые настройки» внизу панели', 4500); return; }
+  const h = l && MOVABLE.has(l.type) ? { id: l.type === 'cloudHL' ? 'cloud' : id, sub } : null;
+  if (add && h) sels = isSel(h) ? sels.filter(x => !same(x, h)) : [...sels, h];
+  else sels = h ? [h] : [];
   refreshPanel(); app && app.requestDraw();
 }
 
 // ——— Панель ———
-let layersBox, propsBox, panelRoot;
+let layersBox, propsBox, panelRoot, gridCtl = null;
 // Прокси, чтобы переключатели в «Шаблоне» управляли видимостью слоёв
+const gridFlag = { get on() { return showGrid; }, set on(v) { showGrid = !!v; } };
 const flags = {
   get header() { return vis('header'); }, set header(v) { L('header').visible = v; },
   get blueprint() { return vis('blueprint'); }, set blueprint(v) { L('blueprint').visible = v; },
@@ -701,12 +818,11 @@ const flags = {
 function refreshPanel() {
   if (!layersBox) return;
   layersBox.innerHTML = '';
-  const selId = sel && sel.id;
   [...state.layers].reverse().forEach(l => {
-    const on = selId === l.id || (selId === 'cloud' && l.id === 'cloudHL');
+    const on = sels.some(x => x.id === l.id || (x.id === 'cloud' && l.id === 'cloudHL'));
     const rowEl = el('div', { class: 'layer' + (on ? ' on' : '') + (l.visible ? '' : ' off') },
       el('button', { type: 'button', class: 'eye', title: l.visible ? 'Скрыть' : 'Показать', onclick: () => { l.visible = !l.visible; refreshPanel(); app.requestDraw(); } }, l.visible ? '●' : '○'),
-      el('button', { type: 'button', class: 'lname', onclick: () => selectLayer(l.id) }, el('i', {}, TYPE_ICON[l.type] || '·'), l.name),
+      el('button', { type: 'button', class: 'lname', title: locked(l.id) ? 'Стоит по шаблону поста' : 'Shift+клик — добавить к выделению', onclick: e => selectLayer(l.id, 0, e.shiftKey || e.ctrlKey || e.metaKey) }, el('i', {}, locked(l.id) ? '🔒' : TYPE_ICON[l.type] || '·'), l.name),
       el('button', { type: 'button', class: 'lbtn', title: 'Выше', onclick: () => moveLayer(l.id, +1) }, '↑'),
       el('button', { type: 'button', class: 'lbtn', title: 'Ниже', onclick: () => moveLayer(l.id, -1) }, '↓'),
       REMOVABLE.has(l.type) ? el('button', { type: 'button', class: 'lbtn', title: 'Удалить', onclick: () => removeLayer(l.id) }, '×') : el('span', { class: 'lbtn ph' }));
@@ -717,15 +833,22 @@ function refreshPanel() {
 }
 
 let propCtls = [];
+const imgSlider = () => { clampImg(); panelRoot && syncAll(panelRoot); app.requestDraw(); };
 function propsSync() { propCtls.forEach(c => c.sync && c.sync()); }
 function buildProps() {
   propsBox.innerHTML = ''; propCtls = [];
   const redraw = () => app.requestDraw();
   const add = (...c) => { c.forEach(x => x && (propCtls.push(x), propsBox.append(x))); };
-  if (!sel) { propsBox.append(hint('Нажмите на элемент на холсте или в списке. Тяните, чтобы переместить; синий квадрат в углу, колесо мыши или два пальца — масштаб.')); return; }
-  const l = L(sel.id);
+  if (!sels.length) { propsBox.append(hint('Нажмите на элемент на холсте или в списке. Тяните, чтобы переместить, с Shift — строго по горизонтали или вертикали. Shift+клик — выделить несколько; Alt+клик — объект ниже (например, облако под фото). Синий квадрат в углу, колесо мыши или два пальца — масштаб.' + (isPost() ? ' В постах шапка, заголовок и подзаголовок стоят по шаблону, фото двигается только вверх-вниз и не заходит на уровень текста. Снять ограничения — «Продвинутые настройки» внизу панели.' : ''))); return; }
+  if (sels.length > 1) {
+    propsBox.append(el('div', { class: 'props-title' }, `Выделено объектов: ${sels.length}`),
+      hint('Тяните любой из них — двигаются все; с Shift — строго по горизонтали или вертикали. Колесо мыши или два пальца — масштаб каждого. Стрелки — сдвиг на 1 px, с Shift — на 10 px. Shift+клик — убрать объект из выделения.'));
+    return;
+  }
+  const sel = sels[0], l = L(sel.id);
   propsBox.append(el('div', { class: 'props-title' }, sel.id === 'cloud' ? `Облако ${(sel.sub || 0) + 1}` : l.name));
-  if (sel.id === 'image') add(slider('Масштаб', state.img, 'scale', 0.1, 4, 0.01, redraw), button('Сбросить положение', () => { state.img = { scale: 1, x: 0, y: 0 }; propsSync(); redraw(); }, 'ghost'));
+  if (sel.id === 'image') add(slider('Масштаб', state.img, 'scale', 0.1, 4, 0.01, imgSlider), button('Сбросить положение', () => { state.img = { scale: 1, x: 0, y: 0 }; propsSync(); redraw(); }, 'ghost'),
+    isPost() ? hint('В посте фото двигается только по вертикали и не поднимается выше красной линии — низа шапки, заголовка и подзаголовка.') : null);
   else if (sel.id === 'cloud') {
     const o = cloudItem(sel.sub || 0);
     add(slider('Масштаб облака', o, 's', 0.1, 4, 0.01, redraw), button('Сбросить облако', () => { Object.assign(o, { dx: 0, dy: 0, s: 1 }); propsSync(); redraw(); }, 'ghost'));
@@ -744,16 +867,23 @@ function buildProps() {
 
 export function buildPanel(root, appRef) {
   app = appRef; panelRoot = root;
+  document.addEventListener('keydown', onKey);
   const redraw = () => app.requestDraw();
   const cc = state.cloud;
   layersBox = el('div', { class: 'layers' }); propsBox = el('div', { class: 'props' });
+  const advanced = section('Продвинутые настройки',
+    toggle('Ограничения шаблона поста', state, 'postLock', () => { sels = sels.filter(x => !locked(x.id)); refreshPanel(); redraw(); }),
+    hint('Для Instagram и квадрата: шапка, заголовок и подзаголовок стоят по шаблону, фото двигается только по вертикали и не поднимается до уровня текста. Выключите, чтобы двигать и масштабировать всё свободно. Включите обратно — элементы вернутся на места по шаблону.'),
+  );
+  advanced.classList.add('collapsed', 'advanced');
   root.append(
     section('Шаблон',
-      segmented('Носитель', state, 'format', Object.fromEntries(Object.entries(FORMATS).map(([k, v]) => [k, v.name.split(' (')[0]])), () => { const F = FORMATS[state.format]; app.setDesignSize(F.w, F.h); }),
+      segmented('Носитель', state, 'format', Object.fromEntries(Object.entries(FORMATS).map(([k, v]) => [k, v.name.split(' (')[0]])), () => { const F = FORMATS[state.format]; sels = sels.filter(x => !locked(x.id)); app.setDesignSize(F.w, F.h); refreshPanel(); }),
       segmented('Стиль', state, 'style', { headline: 'Заголовок', card: 'Карточка' }, redraw),
       select('Направление (облако)', state, 'direction', Object.fromEntries(Object.entries(DIRECTIONS).map(([k, v]) => [k, v.name])), redraw),
       toggle('Шапка: знак, место, дата, лого лицея (без неё макет поднимается)', flags, 'header', () => { refreshPanel(); redraw(); }),
       toggle('Чертёжная разметка у изображения', flags, 'blueprint', () => { refreshPanel(); redraw(); }),
+      (gridCtl = toggle('Сетка поверх макета (Ctrl+\') — в экспорт не попадает', gridFlag, 'on', () => setGrid(gridFlag.on))),
     ),
     section('Слои',
       layersBox,
@@ -777,7 +907,8 @@ export function buildPanel(root, appRef) {
         button('✂ Вырезать фон', async () => { if (!image) return toast('Сначала загрузите изображение'); await app.modules.photo.setSource(image, 'layout_image'); app.switchTab('photo'); toast('Вырежьте фон и нажмите «Отправить в макет»', 4000); }),
         button('Паттерн', async () => { const c = pattern.renderToCanvas(pattern.state.w, pattern.state.h, { transparent: true }); await setImage(c); toast('Паттерн поставлен как изображение'); }),
         button('Убрать', clearImage, 'ghost')),
-      slider('Масштаб', state.img, 'scale', 0.1, 4, 0.01, redraw),
+      slider('Масштаб', state.img, 'scale', 0.1, 4, 0.01, imgSlider),
+      hint('Фото и облака двигаются раздельно.'),
     ),
     section('Облака',
       segmented('Источник', cc, 'mode', { auto: 'Авто по направлению', custom: 'Из редактора облаков' }, () => {
@@ -789,7 +920,7 @@ export function buildPanel(root, appRef) {
       slider('Мягкость', cc, 'soft', 0, 1, 0.01, redraw),
       slider('Сила hard light', cc, 'hard', 0, 1, 0.01, redraw, v => Math.round(v * 100) + '%'),
       row(button('🎲 Другие облака', () => { cc.seed = Math.floor(Math.random() * 1e5); redraw(); }, 'primary'), button('Сбросить положение', () => { cc.x = 0; cc.y = 0; cc.items = []; propsSync(); redraw(); }, 'ghost')),
-      hint('Каждое облако можно выделить на холсте, перетащить и масштабировать отдельно.'),
+      hint('Облака не зависят от фото: двигаете фото — облака остаются на месте. Каждое облако выделяется на холсте (под фото — Alt+клик или в списке слоёв), тянется и масштабируется отдельно.'),
     ),
     section('Фон и шум',
       segmented('Техфон', state, 'bg', { none: 'Нет', grid: 'Сетка', mm: 'Миллиметровка', stars: 'Звёзды' }, redraw),
@@ -799,11 +930,14 @@ export function buildPanel(root, appRef) {
       slider('Сила шума', state, 'noiseOpacity', 0, 0.3, 0.005, redraw, v => (v * 100).toFixed(1) + '%'),
     ),
     exportSection(exportTarget, { svgNote: 'SVG: слои в том же порядке, что и в панели. Текст живой (шрифты вшиты), знак, лого лицея, стрелки и сноски — вектор; облака, фото и шум — растр. PDF — растр, A4 в мм.' }),
+    advanced,
   );
   refreshPanel();
 }
 
 export const refresh = () => refreshPanel();
+export const selection = () => sels.map(x => ({ ...x }));
+export const geometryNow = () => lastG && { barrier: lastG.barrier, img: lastG.img && { ...lastG.img.ob }, clouds: lastG.clouds.map(c => ({ x: c.x, y: c.y, w: c.w, h: c.h })), blocks: Object.fromEntries(Object.entries(lastG.blocks).map(([k, b]) => [k, b.box])), W: lastG.W, H: lastG.H };
 
 // Миграция проектов v0.1 (флаги header/blueprint/noise/below/above → слои)
 function migrate(o) {
@@ -825,7 +959,10 @@ export const module = {
     const { header, blueprint, noise, drag, ...rest } = o; void header; void blueprint; void noise; void drag;
     Object.assign(state, rest, { img: { ...state.img, ...(o.img || {}) }, cloud: { ...state.cloud, ...(o.cloud || {}), items: (o.cloud && o.cloud.items) || [] } });
     if (!state.layers.find(l => l.id === 'noise')) state.layers = BASE_LAYERS();
-    sel = null; refreshPanel(); app && app.requestDraw();
+    sels = sels.filter(x => L(x.id)); refreshPanel(); app && app.requestDraw();
   },
   hasImage: () => !!image,
+  // для общей отмены: картинка не входит в serialize, поэтому храним ссылку на неё
+  historyExtra: () => ({ image, imageBox }),
+  restoreExtra(x) { image = x ? x.image : null; imageBox = x ? x.imageBox : null; },
 };
